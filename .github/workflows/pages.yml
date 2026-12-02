@@ -35,7 +35,7 @@ jobs:
           cp node_modules/leaflet/dist/leaflet.css site/leaflet.css
           cp node_modules/leaflet/dist/leaflet.js site/leaflet.js
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: site
       - id: deployment
