@@ -1,190 +1,220 @@
 (function () {
-  const H = "https:" + "//";
-  const LIVE = `${H}ntfy.sh/ruta_puebla_realtime_v28_7d9e4b2a`;
+  const S = window.RutaSync;
   const esc = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  let myId = "";
-  try { myId = localStorage.getItem("ruta_uid") || ""; if (!myId) { myId = "u" + Math.random().toString(36).slice(2, 9); localStorage.setItem("ruta_uid", myId); } } catch (e) { myId = "u" + Math.random().toString(36).slice(2, 9); }
-  let earn = 0;
-  try { earn = Number(localStorage.getItem("ruta_earn_v28") || "0"); } catch (e) {}
-  let mode = "passenger", origin = { lat: 19.0414, lng: -98.2063, label: "Detectando GPS…" }, dest = null, quote = null, status = "idle", pin = "", online = true, ride = null, sigRef = "", tm = null, map = null, oMk = null, dMk = null, pOut = null, pInn = null;
+  const loadJson = (k, fb) => { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : fb; } catch (e) { return fb; } };
+  const saveJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
-  function notifyBoth(ic, t, b) {
-    const box = document.getElementById("alertBox");
-    box.innerHTML = '<div class="proAlertIcon">' + esc(ic) + '</div><div class="proAlertBody"><b>' + esc(t) + '</b><span>' + esc(b) + '</span></div>';
-    box.classList.remove("hidden");
-    if (tm) clearTimeout(tm);
-    tm = setTimeout(() => box.classList.add("hidden"), 4800);
-    try {
-      const C = window.AudioContext || window.webkitAudioContext;
-      if (C) {
-        const c = new C(), o = c.createOscillator(), g = c.createGain();
-        o.frequency.setValueAtTime(659.25, c.currentTime);
-        o.frequency.setValueAtTime(880, c.currentTime + 0.13);
-        g.gain.setValueAtTime(0.09, c.currentTime);
-        g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.4);
-        o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.42);
-      }
-    } catch (e) {}
-    try { if (navigator.vibrate) navigator.vibrate([160, 80, 200]); } catch (e) {}
-    try { if ("Notification" in window && Notification.permission === "granted") new Notification(t, { body: b }); } catch (e) {}
+  let savedUsers = loadJson("ruta_v29_users", []), user = loadJson("ruta_v29_active_user", null);
+  let authRole = "passenger", authNav = "waze", authErr = "";
+  let online = true, origin = { lat: 19.0414, lng: -98.2063, label: "Detectando ubicación GPS…" }, dest = null, quote = null;
+  let editingOrig = false, origHits = [], destQuery = "", destHits = [], searching = false;
+  let rides = {}, ignoredIds = [], debTm = null;
+  let map = null, oMk = null, dMk = null, pOut = null, pInn = null;
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const getEarn = () => user ? Number(loadJson("ruta_v29_earn_" + user.id + "_" + todayKey, 0)) : 0;
+  const addEarn = (amt) => { if (!user) return; const k = "ruta_v29_earn_" + user.id + "_" + todayKey; saveJson(k, getEarn() + amt); };
+
+  document.getElementById("toastCloseBtn").onclick = () => document.getElementById("toastBox").classList.add("hidden");
+
+  function myPassRide() {
+    if (!user || user.role !== "passenger") return null;
+    return Object.values(rides).filter((r) => r.passengerId === user.id && ["searching", "accepted", "arrived", "started"].indexOf(r.status) !== -1).sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+  }
+  function myDrvRide() {
+    if (!user || user.role !== "driver") return null;
+    return Object.values(rides).filter((r) => r.driverId === user.id && ["accepted", "arrived", "started"].indexOf(r.status) !== -1).sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+  }
+  function openRides() {
+    if (!user || user.role !== "driver") return [];
+    return Object.values(rides).filter((r) => r.status === "searching" && Date.now() - (r.updatedAt || 0) < 35 * 60 * 1000 && ignoredIds.indexOf(r.id) === -1).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  async function revGeo(lat, lng) {
-    try {
-      const d = await (await fetch(`${H}photon.komoot.io/reverse?lat=${lat}&lon=${lng}`)).json();
-      const p = d && d.features && d.features[0] && d.features[0].properties;
-      return [p && (p.name || p.street), p && (p.city || p.state)].filter(Boolean).join(", ") || `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-    } catch (e) { return `${lat.toFixed(4)}, ${lng.toFixed(4)}`; }
+  function ensureMap() {
+    if (map || !window.L || !user) return;
+    map = L.map("mapCanvas", { zoomControl: false, attributionControl: false }).setView([origin.lat, origin.lng], 15);
+    L.tileLayer(`${S.TILE_HOST}/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19 }).addTo(map);
+    map.on("click", async (e) => {
+      if (!user || user.role !== "passenger" || myPassRide()) return;
+      const lbl = await S.revGeo(e.latlng.lat, e.latlng.lng);
+      dest = { lat: e.latlng.lat, lng: e.latlng.lng, label: lbl };
+      destQuery = lbl; destHits = [];
+      await updateRoute(); render();
+    });
+    setTimeout(() => map && map.invalidateSize(), 80);
   }
 
-  function syncPins() {
-    if (!map || !window.L) return;
+  async function updateRoute() {
+    ensureMap(); if (!map) return;
+    const shown = myPassRide() || myDrvRide() || openRides()[0] || null;
+    const mO = shown ? { lat: shown.pickupLat, lng: shown.pickupLng } : origin;
+    const mD = shown ? { lat: shown.destLat, lng: shown.destLng } : dest;
     if (oMk) map.removeLayer(oMk);
-    oMk = L.marker([origin.lat, origin.lng], { icon: L.divIcon({ className: "", html: '<div class="mapPinOrig"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(map);
-    if (!dest) { [dMk, pOut, pInn].forEach((x) => x && map.removeLayer(x)); dMk = pOut = pInn = null; return; }
+    oMk = L.marker([mO.lat, mO.lng], { icon: L.divIcon({ className: "", html: '<div class="pinOrig"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }) }).addTo(map);
+    if (!mD) { [dMk, pOut, pInn].forEach((x) => x && map.removeLayer(x)); dMk = pOut = pInn = null; quote = null; return; }
     if (dMk) map.removeLayer(dMk);
-    dMk = L.marker([dest.lat, dest.lng], { icon: L.divIcon({ className: "", html: '<div class="mapPinDest"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(map);
-  }
-
-  async function pickDest(lat, lng, lbl) {
-    dest = { lat, lng, label: lbl };
-    document.getElementById("destInp").value = lbl;
-    document.getElementById("hitsBox").classList.add("hidden");
-    syncPins();
+    dMk = L.marker([mD.lat, mD.lng], { icon: L.divIcon({ className: "", html: '<div class="pinDest"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }) }).addTo(map);
     try {
-      const rt = (await (await fetch(`${H}router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${lng},${lat}?overview=full&geometries=geojson`)).json()).routes[0];
+      const rt = (await (await fetch(`${S.OS_HOST}/route/v1/driving/${mO.lng},${mO.lat};${mD.lng},${mD.lat}?overview=full&geometries=geojson`)).json()).routes[0];
       const km = rt.distance / 1000, pts = rt.geometry.coordinates.map((c) => [c[1], c[0]]);
       [pOut, pInn].forEach((x) => x && map.removeLayer(x));
-      pOut = L.polyline(pts, { color: "#0f172a", weight: 7, opacity: 0.9 }).addTo(map);
-      pInn = L.polyline(pts, { color: "#10b981", weight: 3.5, opacity: 1 }).addTo(map);
-      map.fitBounds(pOut.getBounds(), { paddingTopLeft: [36, 70], paddingBottomRight: [36, 310] });
-      quote = { km: Number(km.toFixed(1)), min: Math.max(1, Math.round(rt.duration / 60)), mxn: Math.max(30, Math.round(km * 15)) };
+      pOut = L.polyline(pts, { color: "#0f172a", weight: 6, opacity: 0.9 }).addTo(map);
+      pInn = L.polyline(pts, { color: "#10b981", weight: 3, opacity: 1 }).addTo(map);
+      map.fitBounds(pOut.getBounds(), { padding: [24, 24] });
+      if (!shown) quote = { km: Number(km.toFixed(1)), min: Math.max(1, Math.round(rt.duration / 60)), mxn: Math.max(30, Math.round(km * 15)) };
     } catch (e) {
-      const r = (d) => (d * Math.PI) / 180;
-      const x = Math.sin(r(lat - origin.lat) / 2) ** 2 + Math.cos(r(origin.lat)) * Math.cos(r(lat)) * Math.sin(r(lng - origin.lng) / 2) ** 2;
-      const km = 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
-      quote = { km: Number(km.toFixed(1)), min: Math.max(2, Math.round(km * 2.5)), mxn: Math.max(30, Math.round(km * 15)) };
+      const r = (d) => (d * Math.PI) / 180, x = Math.sin(r(mD.lat - mO.lat) / 2) ** 2 + Math.cos(r(mO.lat)) * Math.cos(r(mD.lat)) * Math.sin(r(mD.lng - mO.lng) / 2) ** 2, km = 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+      if (!shown) quote = { km: Number(km.toFixed(1)), min: Math.max(2, Math.round(km * 2.5)), mxn: Math.max(30, Math.round(km * 15)) };
     }
-    if (status !== "active") status = "quoted";
-    render();
   }
 
-  const post = (p) => fetch(LIVE, { method: "POST", body: JSON.stringify(p) }).catch(() => {});
-
-  function render() {
-    document.getElementById("origLbl").textContent = origin.label;
-    document.getElementById("tabPass").className = mode === "passenger" ? "proTab active" : "proTab";
-    document.getElementById("tabDrv").className = mode === "driver" ? "proTab active" : "proTab";
-    document.getElementById("drvBadge").className = online && ride && ride.status === "searching" ? "proBadgeCount" : "proBadgeCount hidden";
-    document.getElementById("passPanel").className = mode === "passenger" ? "" : "hidden";
-    document.getElementById("drvPanel").className = mode === "driver" ? "" : "hidden";
-    document.getElementById("clrBtn").className = (document.getElementById("destInp").value || dest) ? "proClearBtn" : "proClearBtn hidden";
-    document.getElementById("searchWrap").className = status === "active" ? "hidden" : "";
-
-    const qb = document.getElementById("quoteBox"), ab = document.getElementById("activePassBox"), dp = document.getElementById("drvPanel");
-    if (quote && status === "quoted") {
-      qb.className = "";
-      qb.innerHTML = '<div class="proQuoteCard"><div style="display:flex;align-items:center;gap:12px;"><div class="proCarBadge">🚕</div><div><div style="font-size:15px;font-weight:800;">RUTA Directo</div><div style="font-size:12.5px;color:#64748b;font-weight:600;">' + quote.km + ' km · ~' + quote.min + ' min · $15/km</div></div></div><div style="text-align:right;"><div style="font-size:21px;font-weight:900;">$' + quote.mxn + '</div><div style="font-size:11px;font-weight:800;color:#64748b;">MXN</div></div></div><button type="button" data-act="req" class="proPrimaryCta">Solicitar taxi ahora · $' + quote.mxn + ' MXN</button>';
-    } else qb.className = "hidden";
-
-    if (status === "active") {
-      ab.className = "proOfferCard";
-      const st = ride && ride.status === "accepted" ? "🚘 Conductor en camino" : (ride && ride.status === "started" ? "🛣️ Viaje en curso" : "📡 Buscando conductor cercano…");
-      ab.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><div><div style="font-size:11.5px;font-weight:800;color:#059669;text-transform:uppercase;">' + st + '</div><div style="font-size:15px;font-weight:800;margin-top:2px;">' + esc((dest && dest.label) || (ride && ride.dest)) + '</div></div><div style="background:#0f172a;color:#fff;padding:7px 12px;border-radius:12px;text-align:center;"><div style="font-size:9.5px;opacity:0.75;font-weight:800;">PIN</div><div style="font-size:17px;font-weight:900;">' + esc(pin) + '</div></div></div><div style="display:flex;gap:6px;margin-bottom:8px;"><input id="pChat" placeholder="Mensaje al conductor…" style="flex:1;padding:10px 12px;border-radius:11px;border:1px solid #cbd5e1;font-size:13.5px;outline:none;" /><button type="button" data-act="pchat" style="padding:0 14px;border-radius:11px;border:none;background:#0f172a;color:#fff;font-weight:800;cursor:pointer;">Enviar</button></div>' + ((!ride || ride.status !== "started") ? '<button type="button" data-act="cancel" style="width:100%;padding:10px;border-radius:11px;border:1px solid #cbd5e1;background:#fff;color:#475569;font-weight:700;cursor:pointer;">Cancelar solicitud</button>' : '');
-    } else ab.className = "hidden";
-
-    let dh = '<div class="proDriverHero"><div><div style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:0.05em;">Ganancias reales de hoy</div><div style="font-size:24px;font-weight:900;margin-top:2px;">$' + earn + ' MXN</div></div><button type="button" data-act="toggle" style="padding:11px 16px;border-radius:12px;border:none;font-weight:800;font-size:13.5px;cursor:pointer;background:' + (online ? "#ef4444" : "#10b981") + ';color:#fff;">' + (online ? "Desconectarme" : "Conectarme") + '</button></div>';
-    if (!online) dh += '<div class="proOfferCard" style="text-align:center;color:#64748b;font-weight:600;">Estás fuera de línea. Conéctate para recibir notificaciones de viajes reales.</div>';
-    else if (!ride || ride.status === "completed" || ride.status === "cancelled") dh += '<div class="proOfferCard" style="text-align:center;padding:18px 14px;"><div style="display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:14px;"><span class="proPulseDot"></span><span>En línea · Esperando solicitudes reales…</span></div><div style="font-size:12.5px;color:#64748b;margin-top:4px;">Recibirás notificación con sonido y vibración en cuanto pidan un taxi.</div></div>';
-    else if (ride.status === "searching") dh += '<div class="proOfferCard"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><span style="background:#dcfce7;color:#166534;font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;">NUEVA SOLICITUD REAL</span><strong style="font-size:20px;font-weight:900;">$' + ride.price + ' MXN</strong></div><div style="font-size:13.5px;font-weight:700;margin-bottom:12px;">📍 ' + esc(ride.pickup) + ' → 🏁 ' + esc(ride.dest) + '</div><button type="button" data-act="accept" class="proDarkCta">Aceptar viaje ahora</button></div>';
-    else if (ride.status === "accepted") dh += '<div class="proOfferCard" style="display:grid;gap:9px;"><div style="font-size:13.5px;font-weight:800;">Recoger pasajero en: ' + esc(ride.pickup) + '</div><a class="proMapsLink" href="' + H + 'www.google.com/maps/dir/?api=1&destination=' + ride.pickupLat + ',' + ride.pickupLng + '" target="_blank" rel="noreferrer">🧭 Abrir origen en Google Maps</a><div style="display:flex;gap:6px;"><input id="dChat" placeholder="Mensaje al pasajero…" style="flex:1;padding:9px 11px;border-radius:10px;border:1px solid #cbd5e1;font-size:13px;outline:none;" /><button type="button" data-act="dchat" style="padding:0 12px;border-radius:10px;border:none;background:#0f172a;color:#fff;font-weight:800;cursor:pointer;">Enviar</button></div><div style="display:flex;gap:8px;"><input id="dPin" maxlength="4" inputmode="numeric" placeholder="PIN 4 dígitos" style="flex:1;padding:11px 12px;border-radius:12px;border:1.5px solid #94a3b8;font-size:14px;font-weight:800;outline:none;" /><button type="button" data-act="start" style="padding:0 16px;border-radius:12px;border:none;background:#10b981;color:#fff;font-weight:800;cursor:pointer;">Iniciar con PIN</button></div></div>';
-    else if (ride.status === "started") dh += '<div class="proOfferCard" style="display:grid;gap:9px;"><div style="font-size:13.5px;font-weight:800;">En curso hacia: ' + esc(ride.dest) + '</div><a class="proMapsLink" href="' + H + 'www.google.com/maps/dir/?api=1&destination=' + ride.destLat + ',' + ride.destLng + '" target="_blank" rel="noreferrer">🧭 Abrir destino en Google Maps</a><button type="button" data-act="done" class="proPrimaryCta" style="margin-top:0;">Finalizar y cobrar $' + ride.price + ' MXN</button></div>';
-    dp.innerHTML = dh;
-  }
-
-  function locate() {
+  function locateGps() {
     if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
     if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(async (p) => { const lat = p.coords.latitude, lng = p.coords.longitude; if (map) map.setView([lat, lng], 16); origin = { lat, lng, label: await revGeo(lat, lng) }; syncPins(); render(); }, () => {}, { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 });
+    navigator.geolocation.getCurrentPosition(async (p) => { origin = { lat: p.coords.latitude, lng: p.coords.longitude, label: await S.revGeo(p.coords.latitude, p.coords.longitude) }; if (map) map.setView([origin.lat, origin.lng], 15); await updateRoute(); render(); }, () => {}, { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 });
   }
+  document.getElementById("gpsBtn").onclick = locateGps;
+  document.getElementById("switchUserBtn").onclick = () => { user = null; saveJson("ruta_v29_active_user", null); render(); };
 
-  function sendChatInput(id) {
-    const inp = document.getElementById(id);
-    if (ride && inp && inp.value.trim()) {
-      const msgs = (Array.isArray(ride.msgs) ? ride.msgs : []).concat([{ sender: myId, text: inp.value.trim() }]);
-      inp.value = "";
-      post(Object.assign({}, ride, { msgs }));
+  function render() {
+    document.getElementById("hdrName").textContent = user ? user.name : "RUTA Movilidad";
+    document.getElementById("hdrSub").textContent = user ? (user.role === "driver" ? "Conductor · " + user.vehicle + " (" + user.plates + ")" : "Pasajero · Tel. " + user.phone) : "Registro por Pasajero y Conductor";
+    document.getElementById("switchUserBtn").className = user ? "ghostBtn" : "ghostBtn hidden";
+    const authEl = document.getElementById("authSection"), mainEl = document.getElementById("mainSection");
+    if (!user) {
+      authEl.classList.remove("hidden"); mainEl.classList.add("hidden");
+      const savedHtml = savedUsers.length ? '<div style="margin-bottom:14px;"><span class="fieldLabel">Cuentas en este dispositivo</span><div style="display:grid;gap:6px;">' + savedUsers.map((u, idx) => '<button type="button" class="suggestItem" data-act="pick-user" data-idx="' + idx + '" style="border:1px solid #cbd5e1;border-radius:12px;"><span>' + (u.role === "driver" ? "🚘" : "🙋") + '</span><div><b>' + esc(u.name) + ' · ' + (u.role === "driver" ? "Conductor" : "Pasajero") + '</b><small>Tel. ' + esc(u.phone) + (u.plates ? " · " + esc(u.vehicle) + " (" + esc(u.plates) + ")" : "") + '</small></div></button>').join("") + '</div></div>' : '';
+      authEl.innerHTML = '<div style="margin-bottom:12px;"><h2 style="font-size:18px;font-weight:900;">Registro e Ingreso RUTA</h2><p style="font-size:12.5px;color:#64748b;margin-top:2px;">Elige tu perfil de Pasajero o Conductor.</p></div>' + savedHtml +
+        '<div class="roleTabs"><button type="button" data-act="role-p" class="' + (authRole === "passenger" ? "roleTab active" : "roleTab") + '">🙋 Pasajero</button><button type="button" data-act="role-d" class="' + (authRole === "driver" ? "roleTab active" : "roleTab") + '">🚘 Conductor</button></div>' +
+        '<div style="display:grid;gap:9px;"><div><label class="fieldLabel">Nombre completo</label><input id="regName" class="textInput" placeholder="' + (authRole === "driver" ? "Ej. Roberto Méndez" : "Ej. Ana López") + '" /></div><div><label class="fieldLabel">Teléfono celular (10 dígitos)</label><input id="regPhone" class="textInput" inputmode="tel" placeholder="Ej. 2221234567" /></div>' +
+        (authRole === "driver" ? '<div style="display:grid;grid-template-columns:1.4fr 1fr;gap:8px;"><div><label class="fieldLabel">Vehículo y color</label><input id="regVeh" class="textInput" placeholder="Versa Blanco" /></div><div><label class="fieldLabel">Placas</label><input id="regPlt" class="textInput" placeholder="PUE-842-B" /></div></div><div><label class="fieldLabel">Mapa preferido</label><div class="navGrid"><button type="button" data-act="nav-waze" class="' + (authNav === "waze" ? "wazeBtn pref" : "wazeBtn") + '" style="cursor:pointer;">🟣 Waze</button><button type="button" data-act="nav-gmaps" class="' + (authNav === "gmaps" ? "gmapsBtn pref" : "gmapsBtn") + '" style="cursor:pointer;">🔵 Google Maps</button></div></div>' : '') +
+        (authErr ? '<div style="color:#dc2626;font-size:12.5px;font-weight:700;">' + esc(authErr) + '</div>' : '') + '<button type="button" data-act="reg-submit" class="btnPrimary">' + (authRole === "driver" ? "Registrarme como Conductor" : "Registrarme como Pasajero") + '</button></div>';
+      return;
     }
+    authEl.classList.add("hidden"); mainEl.classList.remove("hidden");
+    ensureMap(); setTimeout(() => map && map.invalidateSize(), 40);
+    const wp = document.getElementById("workPanel"), pR = myPassRide(), dR = myDrvRide(), openList = openRides();
+    document.getElementById("mapHint").className = user.role === "passenger" && !pR ? "mapHintChip" : "mapHintChip hidden";
+
+    if (user.role === "passenger") {
+      if (pR) {
+        const st = pR.status === "searching" ? "📡 Buscando conductor disponible…" : (pR.status === "accepted" ? "🚘 Conductor en camino" : (pR.status === "arrived" ? "📍 ¡Tu conductor está afuera!" : "🛣️ En viaje a tu destino"));
+        wp.innerHTML = '<div style="display:grid;gap:10px;"><div style="display:flex;justify-content:space-between;align-items:center;"><div><span style="font-size:11.5px;font-weight:800;color:#059669;text-transform:uppercase;">' + st + '</span><div style="font-size:15px;font-weight:800;margin-top:2px;">' + esc(pR.dest) + '</div></div><div style="background:#0f172a;color:#fff;padding:6px 12px;border-radius:12px;text-align:center;"><div style="font-size:9.5px;opacity:0.75;font-weight:800;">PIN</div><div style="font-size:17px;font-weight:900;">' + esc(pR.pin) + '</div></div></div>' +
+          (pR.driverName ? '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;"><div><b style="font-size:13.5px;">🚘 ' + esc(pR.driverName) + '</b><div style="font-size:12px;color:#475569;">' + esc(pR.vehicle) + ' · Placas <b>' + esc(pR.plates) + '</b></div></div>' + (pR.driverPhone ? '<a class="ghostBtn" style="text-decoration:none;" href="tel:' + esc(pR.driverPhone) + '">📞 Llamar</a>' : '') + '</div>' : '') +
+          (pR.status !== "searching" ? '<div style="display:flex;gap:6px;"><input id="pChatInp" class="textInput" style="padding:9px 11px;font-size:13.5px;" placeholder="Mensaje al conductor…" /><button type="button" data-act="p-chat" class="ghostBtn">Enviar</button></div>' : '') +
+          (pR.status !== "started" ? '<button type="button" data-act="p-cancel" class="ghostBtn" style="width:100%;padding:10px;">Cancelar solicitud</button>' : '') + '</div>';
+        return;
+      }
+      wp.innerHTML = '<div style="display:grid;gap:11px;"><div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:9px 11px;"><div style="display:flex;justify-content:space-between;align-items:center;"><span class="fieldLabel" style="margin-bottom:0;color:#059669;">● Punto de partida</span><div style="display:flex;gap:5px;"><button type="button" data-act="orig-gps" class="ghostBtn" style="padding:4px 8px;font-size:11px;">📍 GPS</button><button type="button" data-act="orig-edit" class="ghostBtn" style="padding:4px 8px;font-size:11px;">' + (editingOrig ? "Cerrar" : "Escribir") + '</button></div></div>' +
+        (!editingOrig ? '<div style="font-size:13.5px;font-weight:700;margin-top:3px;">' + esc(origin.label) + '</div>' : '<div style="margin-top:6px;"><input id="origInp" class="textInput" placeholder="Calle y número de salida…" />' + (origHits.length ? '<div class="suggestList">' + origHits.map((h, i) => '<button type="button" class="suggestItem" data-act="pick-orig" data-idx="' + i + '"><span>📍</span><div><b>' + esc(h.name) + '</b><small>' + esc(h.sub) + '</small></div></button>').join("") + '</div>' : '') + '</div>') + '</div>' +
+        '<div><label class="fieldLabel">¿A dónde vamos?</label><div class="destBox"><span>🔍</span><input id="destInp" class="destInput" value="' + esc(destQuery) + '" placeholder="Calle, número, colonia o lugar…" />' + (destQuery ? '<button type="button" data-act="clr-dest" class="ghostBtn" style="padding:4px 8px;">✕</button>' : '') + '<button type="button" data-act="search-now" class="ghostBtn" style="background:#0f172a;color:#fff;border-color:#0f172a;">Buscar</button></div>' +
+        (searching ? '<div style="font-size:12px;color:#64748b;margin-top:5px;">Buscando direcciones…</div>' : '') +
+        (destHits.length ? '<div class="suggestList">' + destHits.map((h, i) => '<button type="button" class="suggestItem" data-act="pick-dest" data-idx="' + i + '"><span>🏁</span><div><b>' + esc(h.name) + '</b><small>' + esc(h.sub) + '</small></div></button>').join("") + '</div>' : '') + '</div>' +
+        (dest && quote ? '<div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:16px;padding:12px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><div><b style="font-size:15px;">🚕 RUTA Directo</b><div style="font-size:12px;color:#64748b;font-weight:600;">' + quote.km + ' km · ~' + quote.min + ' min · $15/km</div></div><strong style="font-size:20px;">$' + quote.mxn + ' MXN</strong></div><button type="button" data-act="req-ride" class="btnPrimary">Solicitar taxi · $' + quote.mxn + ' MXN</button></div>' : '') + '</div>';
+      const di = document.getElementById("destInp");
+      if (di) di.oninput = (ev) => { destQuery = ev.target.value; if (debTm) clearTimeout(debTm); if (destQuery.trim().length < 2) { destHits = []; return; } debTm = setTimeout(async () => { searching = true; destHits = await S.searchAddresses(destQuery, origin); searching = false; render(); const nd = document.getElementById("destInp"); if (nd) { nd.focus(); nd.setSelectionRange(destQuery.length, destQuery.length); } }, 340); };
+      const oi = document.getElementById("origInp");
+      if (oi) oi.oninput = async (ev) => { const v = ev.target.value; if (v.trim().length >= 2) { origHits = await S.searchAddresses(v, origin); render(); } };
+      return;
+    }
+
+    const pref = user.navApp || "waze";
+    const navBtns = (lat, lng) => '<div class="navGrid"><a class="' + (pref === "waze" ? "wazeBtn pref" : "wazeBtn") + '" href="' + S.wazeUrl(lat, lng) + '" target="_blank" rel="noreferrer">🟣 Ir con Waze</a><a class="' + (pref === "gmaps" ? "gmapsBtn pref" : "gmapsBtn") + '" href="' + S.gmapsUrl(lat, lng) + '" target="_blank" rel="noreferrer">🔵 Google Maps</a></div>';
+    let dh = '<div class="driverHero"><div><div style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;">Ganancias hoy · ' + esc(user.plates) + '</div><div style="font-size:23px;font-weight:900;margin-top:2px;">$' + getEarn() + ' MXN</div></div><button type="button" data-act="d-online" style="padding:10px 14px;border-radius:11px;border:none;font-weight:800;font-size:13px;cursor:pointer;background:' + (online ? "#ef4444" : "#10b981") + ';color:#fff;">' + (online ? "Desconectarme" : "Conectarme") + '</button></div>' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:8px;"><span style="font-size:12px;font-weight:700;color:#475569;">Abrir rutas con:</span><div style="display:flex;gap:6px;"><button type="button" data-act="set-waze" class="ghostBtn" style="' + (pref === "waze" ? "background:#4f46e5;color:#fff;border-color:#4f46e5;" : "") + '">🟣 Waze</button><button type="button" data-act="set-gmaps" class="ghostBtn" style="' + (pref === "gmaps" ? "background:#2563eb;color:#fff;border-color:#2563eb;" : "") + '">🔵 Google Maps</button></div></div>';
+    if (dR) {
+      dh += '<div class="reqItem" style="margin-bottom:0;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><b>🙋 ' + esc(dR.passengerName) + ' · $' + dR.price + ' MXN</b><a class="ghostBtn" style="text-decoration:none;" href="tel:' + esc(dR.passengerPhone) + '">📞 Llamar</a></div><div style="font-size:12.5px;color:#334155;margin-bottom:10px;"><div><b>Origen:</b> ' + esc(dR.pickup) + '</div><div><b>Destino:</b> ' + esc(dR.dest) + '</div></div>' +
+        (dR.status === "accepted" ? '<div style="display:grid;gap:8px;">' + navBtns(dR.pickupLat, dR.pickupLng) + '<button type="button" data-act="d-arr" class="btnDark">📍 Ya llegué por el pasajero</button></div>' : '') +
+        (dR.status === "arrived" ? '<div style="display:grid;gap:8px;">' + navBtns(dR.pickupLat, dR.pickupLng) + '<div style="display:flex;gap:7px;"><input id="dPinInp" class="textInput" maxlength="4" inputmode="numeric" placeholder="PIN 4 dígitos" /><button type="button" data-act="d-start" class="btnPrimary" style="width:auto;padding:0 16px;">Iniciar</button></div></div>' : '') +
+        (dR.status === "started" ? '<div style="display:grid;gap:8px;">' + navBtns(dR.destLat, dR.destLng) + '<button type="button" data-act="d-done" class="btnPrimary">Finalizar y cobrar $' + dR.price + ' MXN</button></div>' : '') +
+        '<div style="display:flex;gap:6px;margin-top:10px;"><input id="dChatInp" class="textInput" style="padding:9px 11px;font-size:13px;" placeholder="Mensaje al pasajero…" /><button type="button" data-act="d-chat" class="ghostBtn">Enviar</button></div></div>';
+    } else if (!online) dh += '<div style="text-align:center;padding:14px 8px;color:#64748b;font-size:13.5px;font-weight:600;">Estás desconectado. Conéctate para recibir solicitudes.</div>';
+    else if (!openList.length) dh += '<div style="text-align:center;padding:16px 8px;color:#475569;font-size:13.5px;font-weight:700;">🟢 En línea · Esperando solicitudes de pasajeros…</div>';
+    else dh += '<span class="fieldLabel">Solicitudes disponibles (' + openList.length + ')</span>' + openList.map((r) => '<div class="reqItem"><div style="display:flex;justify-content:space-between;margin-bottom:4px;"><b style="font-size:14.5px;">🙋 ' + esc(r.passengerName) + '</b><strong style="font-size:15.5px;color:#059669;">$' + r.price + ' MXN · ' + r.km + ' km</strong></div><div style="font-size:12.5px;color:#334155;margin-bottom:10px;">📍 ' + esc(r.pickup) + ' → 🏁 ' + esc(r.dest) + '</div><div style="display:grid;grid-template-columns:1fr 2fr;gap:8px;"><button type="button" data-act="d-ign" data-id="' + r.id + '" class="ghostBtn">Ignorar</button><button type="button" data-act="d-acc" data-id="' + r.id + '" class="btnDark" style="height:40px;">Aceptar viaje</button></div></div>').join("");
+    wp.innerHTML = dh;
   }
 
-  function onRaw(raw, live) {
+  document.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("button[data-act]"); if (!b) return;
+    const a = b.getAttribute("data-act");
+    if (a === "role-p") { authRole = "passenger"; authErr = ""; render(); }
+    else if (a === "role-d") { authRole = "driver"; authErr = ""; render(); }
+    else if (a === "nav-waze") { authNav = "waze"; render(); }
+    else if (a === "nav-gmaps") { authNav = "gmaps"; render(); }
+    else if (a === "pick-user") { user = savedUsers[Number(b.getAttribute("data-idx"))]; saveJson("ruta_v29_active_user", user); render(); locateGps(); }
+    else if (a === "reg-submit") {
+      const nm = (document.getElementById("regName").value || "").trim(), ph = (document.getElementById("regPhone").value || "").replace(/\D/g, "").slice(-10);
+      const vh = document.getElementById("regVeh") ? document.getElementById("regVeh").value.trim() : "", pl = document.getElementById("regPlt") ? document.getElementById("regPlt").value.trim().toUpperCase() : "";
+      if (nm.length < 2) { authErr = "Escribe tu nombre completo."; render(); return; }
+      if (ph.length < 10) { authErr = "Ingresa un celular válido de 10 dígitos."; render(); return; }
+      if (authRole === "driver" && (!vh || !pl)) { authErr = "Ingresa vehículo y placas."; render(); return; }
+      user = { id: (authRole === "driver" ? "drv_" : "pas_") + ph, role: authRole, name: nm, phone: ph, vehicle: vh || undefined, plates: pl || undefined, navApp: authRole === "driver" ? authNav : undefined };
+      savedUsers = [user].concat(savedUsers.filter((x) => x.id !== user.id)).slice(0, 8);
+      saveJson("ruta_v29_users", savedUsers); saveJson("ruta_v29_active_user", user); authErr = ""; render(); locateGps();
+    }
+    else if (a === "orig-gps") { editingOrig = false; locateGps(); }
+    else if (a === "orig-edit") { editingOrig = !editingOrig; render(); }
+    else if (a === "pick-orig") { const h = origHits[Number(b.getAttribute("data-idx"))]; origin = { lat: h.lat, lng: h.lng, label: h.name }; origHits = []; editingOrig = false; if (map) map.setView([h.lat, h.lng], 15); await updateRoute(); render(); }
+    else if (a === "search-now") { const di = document.getElementById("destInp"); if (di) destQuery = di.value; searching = true; render(); destHits = await S.searchAddresses(destQuery, origin); searching = false; render(); }
+    else if (a === "clr-dest") { destQuery = ""; dest = null; destHits = []; quote = null; await updateRoute(); render(); }
+    else if (a === "pick-dest") { const h = destHits[Number(b.getAttribute("data-idx"))]; dest = { lat: h.lat, lng: h.lng, label: h.name }; destQuery = h.name; destHits = []; await updateRoute(); render(); }
+    else if (a === "req-ride" && dest && quote) { const nr = { id: "r_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6), status: "searching", pin: String(Math.floor(1000 + Math.random() * 9000)), passengerId: user.id, passengerName: user.name, passengerPhone: user.phone, pickup: origin.label, pickupLat: origin.lat, pickupLng: origin.lng, dest: dest.label, destLat: dest.lat, destLng: dest.lng, km: quote.km, min: quote.min, price: quote.mxn, msgs: [], updatedAt: Date.now() }; rides[nr.id] = nr; S.postRide(nr); render(); }
+    else if (a === "p-cancel") { const pR = myPassRide(); if (pR) S.postRide(Object.assign({}, pR, { status: "cancelled", cancelledBy: "passenger" })); dest = null; destQuery = ""; render(); }
+    else if (a === "p-chat") { const pR = myPassRide(), inp = document.getElementById("pChatInp"); if (pR && inp && inp.value.trim()) { const msgs = (pR.msgs || []).concat([{ id: "m" + Date.now(), role: "passenger", name: user.name, text: inp.value.trim() }]); inp.value = ""; S.postRide(Object.assign({}, pR, { msgs })); } }
+    else if (a === "d-online") { online = !online; render(); }
+    else if (a === "set-waze" || a === "set-gmaps") { user.navApp = a === "set-waze" ? "waze" : "gmaps"; saveJson("ruta_v29_active_user", user); render(); }
+    else if (a === "d-ign") { ignoredIds.push(b.getAttribute("data-id")); render(); }
+    else if (a === "d-acc") { const r = rides[b.getAttribute("data-id")]; if (r) S.postRide(Object.assign({}, r, { status: "accepted", driverId: user.id, driverName: user.name, driverPhone: user.phone, vehicle: user.vehicle, plates: user.plates })); }
+    else if (a === "d-arr") { const dR = myDrvRide(); if (dR) S.postRide(Object.assign({}, dR, { status: "arrived" })); }
+    else if (a === "d-start") { const dR = myDrvRide(), inp = document.getElementById("dPinInp"); if (dR && inp) { if (inp.value.trim() === dR.pin) S.postRide(Object.assign({}, dR, { status: "started" })); else S.showToast("⚠️", "PIN incorrecto", "Confirma el PIN con el pasajero"); } }
+    else if (a === "d-done") { const dR = myDrvRide(); if (dR) { addEarn(dR.price); S.postRide(Object.assign({}, dR, { status: "completed" })); } }
+    else if (a === "d-chat") { const dR = myDrvRide(), inp = document.getElementById("dChatInp"); if (dR && inp && inp.value.trim()) { const msgs = (dR.msgs || []).concat([{ id: "m" + Date.now(), role: "driver", name: user.name, text: inp.value.trim() }]); inp.value = ""; S.postRide(Object.assign({}, dR, { msgs })); } }
+  });
+
+  const seenEnvs = {}, seenStates = {};
+  try { JSON.parse(sessionStorage.getItem("ruta_v29_seen") || "[]").forEach((k) => { seenStates[k] = true; }); } catch (e) {}
+  const markS = (k) => { seenStates[k] = true; try { sessionStorage.setItem("ruta_v29_seen", JSON.stringify(Object.keys(seenStates).slice(-250))); } catch (e) {} };
+  let lastTs = Math.floor(Date.now() / 1000) - 2400;
+
+  function onLine(ln, live) {
+    if (!ln || !ln.trim()) return;
     try {
-      const e = JSON.parse(raw);
-      if (e.event && e.event !== "message") return;
-      const d = typeof e.message === "string" ? JSON.parse(e.message) : e;
-      if (!d || !d.id || !d.status) return;
-      const mc = Array.isArray(d.msgs) ? d.msgs.length : 0, sig = d.id + ":" + d.status + ":" + mc;
-      ride = d; render();
-      if (!live) { sigRef = sig; return; }
-      if (sigRef === sig) return;
-      const prev = sigRef; sigRef = sig;
-      const isP = d.pId === myId, isD = d.dId === myId;
-      if (prev.indexOf(d.id + ":" + d.status + ":") === 0 && mc > 0) { const lm = d.msgs[mc - 1]; if (lm && lm.sender !== myId && (isP || isD)) notifyBoth("💬", isP ? "Mensaje del conductor" : "Mensaje del pasajero", lm.text); return; }
-      if (d.status === "searching") { if (isP) notifyBoth("📡", "Solicitud enviada", "Buscando conductor cercano ($" + d.price + " MXN)"); else if (online) notifyBoth("🚕", "Nueva solicitud · $" + d.price + " MXN", d.pickup + " → " + d.dest); }
-      else if (d.status === "accepted") { if (isP) notifyBoth("🚘", "¡Conductor asignado!", "Va en camino por ti · Tu PIN es " + d.pin); else if (isD) notifyBoth("✅", "Viaje aceptado", "Recoger pasajero en: " + d.pickup); }
-      else if (d.status === "started") { if (isP) notifyBoth("🛣️", "¡Viaje iniciado!", "PIN confirmado · En ruta a " + d.dest); else if (isD) notifyBoth("🧭", "Trayecto en curso", "Destino: " + d.dest); }
-      else if (d.status === "completed") { if (isP) { notifyBoth("🏁", "¡Llegaste a tu destino!", "Total: $" + d.price + " MXN · Gracias por viajar en RUTA"); status = "idle"; dest = null; quote = null; document.getElementById("destInp").value = ""; syncPins(); render(); } else if (isD) notifyBoth("💰", "¡Viaje cobrado! +$" + d.price + " MXN", "Tus ganancias de hoy se actualizaron"); }
-      else if (d.status === "cancelled" && (isP || isD)) { notifyBoth("⚠️", "Viaje cancelado", "La solicitud actual fue cancelada"); if (isP) { status = "idle"; render(); } }
-    } catch (err) {}
+      const env = JSON.parse(ln);
+      if (env.event && env.event !== "message") return;
+      if (env.id) { if (seenEnvs[env.id]) return; seenEnvs[env.id] = true; }
+      if (typeof env.time === "number" && env.time > lastTs) lastTs = env.time;
+      const r = typeof env.message === "string" ? JSON.parse(env.message) : env;
+      if (!r || !r.id || !r.status) return;
+      const mc = Array.isArray(r.msgs) ? r.msgs.length : 0, sk = r.id + ":" + r.status + ":" + mc;
+      if (!rides[r.id] || (r.updatedAt || 0) >= (rides[r.id].updatedAt || 0)) rides[r.id] = r;
+      updateRoute(); render();
+      if (!live || seenStates[sk]) { markS(sk); return; }
+      const hadSame = Object.keys(seenStates).some((k) => k.indexOf(r.id + ":" + r.status + ":") === 0);
+      markS(sk);
+      if (!user) return;
+      if (hadSame && mc > 0) {
+        const lm = r.msgs[mc - 1];
+        if (user.role === "passenger" && r.passengerId === user.id && lm.role === "driver") S.showToast("💬", r.driverName || "Conductor", lm.text);
+        else if (user.role === "driver" && r.driverId === user.id && lm.role === "passenger") S.showToast("💬", r.passengerName, lm.text);
+        return;
+      }
+      if (user.role === "passenger" && r.passengerId === user.id) {
+        if (r.status === "accepted") S.showToast("🚘", (r.driverName || "Conductor") + " aceptó tu viaje", (r.vehicle || "Unidad") + " (" + (r.plates || "RUTA") + ") · PIN " + r.pin);
+        else if (r.status === "arrived") S.showToast("📍", "Tu conductor ya llegó", "Muestra tu PIN: " + r.pin);
+        else if (r.status === "started") S.showToast("🛣️", "Viaje iniciado", "Rumbo a " + r.dest);
+        else if (r.status === "completed") S.showToast("🏁", "¡Llegaste a tu destino!", "Total: $" + r.price + " MXN");
+        else if (r.status === "cancelled" && r.cancelledBy === "driver") S.showToast("⚠️", "El conductor canceló", "Puedes pedir otra unidad");
+      } else if (user.role === "driver" && online) {
+        if (r.status === "searching") S.showToast("🚕", "Nueva solicitud · $" + r.price + " MXN", r.passengerName + ": " + r.pickup + " → " + r.dest);
+        else if (r.driverId === user.id && r.status === "cancelled" && r.cancelledBy === "passenger") S.showToast("⚠️", "Solicitud cancelada", r.passengerName + " canceló el viaje");
+      }
+    } catch (e) {}
   }
 
   window.addEventListener("load", () => {
-    map = L.map("map", { zoomControl: false, attributionControl: false }).setView([origin.lat, origin.lng], 15);
-    L.tileLayer(`${H}server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19 }).addTo(map);
-    map.on("click", async (e) => { if (mode === "passenger" && status !== "active") pickDest(e.latlng.lat, e.latlng.lng, await revGeo(e.latlng.lat, e.latlng.lng)); });
-    syncPins(); render(); locate();
-    if (navigator.geolocation) navigator.geolocation.watchPosition(async (p) => { origin = { lat: p.coords.latitude, lng: p.coords.longitude, label: await revGeo(p.coords.latitude, p.coords.longitude) }; syncPins(); render(); }, () => {}, { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 });
-    const poll = (lv) => fetch(`${LIVE}/json?poll=1&since=35m`).then((r) => r.text()).then((t) => t.trim().split(String.fromCharCode(10)).forEach((ln) => onRaw(ln, lv))).catch(() => {});
-    poll(false);
-    const es = new EventSource(`${LIVE}/sse`);
-    es.onmessage = (ev) => onRaw(ev.data, true);
-    setInterval(() => poll(true), 6000);
-  });
-
-  document.getElementById("gpsBtn").onclick = locate;
-  document.getElementById("actBtn").onclick = locate;
-  document.getElementById("tabPass").onclick = () => { mode = "passenger"; render(); };
-  document.getElementById("tabDrv").onclick = () => { mode = "driver"; render(); };
-  document.getElementById("clrBtn").onclick = () => { dest = null; quote = null; status = "idle"; document.getElementById("destInp").value = ""; document.getElementById("hitsBox").classList.add("hidden"); syncPins(); render(); };
-  document.getElementById("destInp").oninput = async (e) => {
-    const q = e.target.value; render();
-    const hb = document.getElementById("hitsBox");
-    if (q.trim().length < 2) { hb.classList.add("hidden"); return; }
-    try {
-      const d = await (await fetch(`${H}photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5&lat=${origin.lat}&lon=${origin.lng}`)).json();
-      const fs = (d && d.features) || [];
-      if (!fs.length) { hb.classList.add("hidden"); return; }
-      hb.classList.remove("hidden");
-      hb.innerHTML = fs.map((f) => { const nm = (f.properties && (f.properties.name || f.properties.street)) || "Destino", ct = (f.properties && (f.properties.city || f.properties.state)) || ""; return '<button type="button" class="proHitBtn" data-lat="' + f.geometry.coordinates[1] + '" data-lng="' + f.geometry.coordinates[0] + '" data-nm="' + esc(nm) + '"><div>📍</div><div style="min-width:0;"><div style="font-size:14px;font-weight:700;">' + esc(nm) + '</div>' + (ct ? '<div style="font-size:12px;color:#64748b;">' + esc(ct) + '</div>' : '') + '</div></button>'; }).join("");
-    } catch (err) { hb.classList.add("hidden"); }
-  };
-
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && (ev.target.id === "pChat" || ev.target.id === "dChat")) sendChatInput(ev.target.id);
-  });
-
-  document.addEventListener("click", (ev) => {
-    const hit = ev.target.closest(".proHitBtn");
-    if (hit) { pickDest(Number(hit.getAttribute("data-lat")), Number(hit.getAttribute("data-lng")), hit.getAttribute("data-nm")); return; }
-    const b = ev.target.closest("button[data-act]"); if (!b) return;
-    const a = b.getAttribute("data-act");
-    if (a === "req" && dest && quote) { pin = String(Math.floor(1000 + Math.random() * 9000)); status = "active"; render(); post({ id: "r" + Date.now(), status: "searching", pin, pId: myId, passenger: "Pasajero RUTA", pickup: origin.label, pickupLat: origin.lat, pickupLng: origin.lng, dest: dest.label, destLat: dest.lat, destLng: dest.lng, price: quote.mxn, msgs: [] }); }
-    else if (a === "cancel") { if (ride) post(Object.assign({}, ride, { status: "cancelled" })); status = "idle"; dest = null; quote = null; document.getElementById("destInp").value = ""; syncPins(); render(); }
-    else if (a === "toggle") { online = !online; render(); }
-    else if (a === "accept" && ride) post(Object.assign({}, ride, { status: "accepted", dId: myId }));
-    else if (a === "start" && ride) { const v = (document.getElementById("dPin").value || "").trim(); if (v === String(ride.pin)) post(Object.assign({}, ride, { status: "started" })); else notifyBoth("⚠️", "PIN incorrecto", "Verifica el PIN de 4 dígitos con el pasajero"); }
-    else if (a === "done" && ride) { earn += Number(ride.price || 0); try { localStorage.setItem("ruta_earn_v28", String(earn)); } catch (e) {} post(Object.assign({}, ride, { status: "completed" })); }
-    else if (a === "pchat") sendChatInput("pChat");
-    else if (a === "dchat") sendChatInput("dChat");
+    render(); if (user) locateGps();
+    fetch(S.LIVE + "/json?poll=1&since=40m").then((r) => r.text()).then((t) => t.split(String.fromCharCode(10)).forEach((ln) => onLine(ln, false))).catch(() => {});
+    const es = new EventSource(S.LIVE + "/sse"); es.onmessage = (ev) => onLine(ev.data, true);
+    setInterval(() => { fetch(S.LIVE + "/json?poll=1&since=" + Math.max(0, lastTs - 1)).then((r) => r.text()).then((t) => t.split(String.fromCharCode(10)).forEach((ln) => onLine(ln, true))).catch(() => {}); }, 8000);
   });
 })();
