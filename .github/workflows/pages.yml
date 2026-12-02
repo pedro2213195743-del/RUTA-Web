@@ -28,7 +28,7 @@ jobs:
       - name: Bundle Leaflet & WebApp
         run: |
           mkdir -p site
-          cp index.html styles.css app.js site/
+          cp index.html styles.css sync.js app.js site/
           cp index.html site/404.html
           touch site/.nojekyll
           npm install --no-save --no-audit --no-fund leaflet@1.9.4
