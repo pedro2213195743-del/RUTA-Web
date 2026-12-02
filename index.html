@@ -4,42 +4,39 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>RUTA · Movilidad en Vivo</title>
+  <title>RUTA · Movilidad Multi-Usuario</title>
   <link rel="stylesheet" href="leaflet.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="proShell">
-    <div id="map" class="proMap"></div>
-    <div id="alertBox" class="proAlertBanner hidden" role="status" aria-live="polite"></div>
-    <button type="button" id="gpsBtn" class="proGpsFab" aria-label="Mi ubicación">📍</button>
-    <section class="proSheet">
-      <div class="proHandle"></div>
-      <div class="proTabs" role="tablist">
-        <button type="button" id="tabPass" class="proTab active">🚕 <span>Pedir taxi</span></button>
-        <button type="button" id="tabDrv" class="proTab">🚘 <span>Conductor</span> <span id="drvBadge" class="proBadgeCount hidden">1</span></button>
-      </div>
-      <div id="passPanel">
-        <div class="proOriginBar">
-          <div class="proOriginLeft"><span class="proPulseDot"></span><div style="min-width:0;"><div class="proMicroLabel">Punto de partida</div><div id="origLbl" class="proOriginValue">Detectando GPS…</div></div></div>
-          <button type="button" id="actBtn" class="proActualBtn">📍 Actual</button>
+  <div class="appPage">
+    <div id="toastBox" class="toastCard hidden" role="status" aria-live="polite">
+      <div id="toastIc" class="toastIcon">🔔</div>
+      <div class="toastText"><b id="toastTi">Aviso</b><span id="toastBd"></span></div>
+      <button type="button" id="toastCloseBtn" class="toastClose">✕</button>
+    </div>
+    <header class="topBar">
+      <div class="brandRow">
+        <div class="brandLogo">R</div>
+        <div class="userMeta">
+          <div id="hdrName" class="userName">RUTA Movilidad</div>
+          <div id="hdrSub" class="userSub">Registro por Pasajero y Conductor</div>
         </div>
-        <div id="searchWrap">
-          <div class="proDestHeroBox">
-            <div class="proDestHeroIcon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line></svg></div>
-            <div style="flex:1;min-width:0;"><span class="proDestHeroCaption">¿A dónde vamos?</span><input id="destInp" class="proDestHeroInput" placeholder="Escribe tu destino o toca el mapa…" /></div>
-            <button type="button" id="clrBtn" class="proClearBtn hidden">✕</button>
-          </div>
-          <div id="hitsBox" class="proHitsList hidden"></div>
-        </div>
-        <div id="quoteBox" class="hidden"></div>
-        <div id="activePassBox" class="hidden"></div>
       </div>
-      <div id="drvPanel" class="hidden"></div>
-    </section>
+      <button type="button" id="switchUserBtn" class="ghostBtn hidden">Cambiar cuenta</button>
+    </header>
+    <div id="authSection" class="card"></div>
+    <div id="mainSection" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="mapCard">
+        <div id="mapCanvas" class="mapCanvas"></div>
+        <div id="mapHint" class="mapHintChip">Toca el mapa o escribe dirección</div>
+        <button type="button" id="gpsBtn" class="mapGpsChip">📍 Mi GPS</button>
+      </div>
+      <div id="workPanel" class="card"></div>
+    </div>
   </div>
   <script src="leaflet.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
