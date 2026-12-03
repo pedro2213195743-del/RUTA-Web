@@ -36,7 +36,8 @@ jobs:
       - name: Install Leaflet assets & assemble site folder
         run: |
           set -euo pipefail
-          npm install --no-audit --no-fund
+          npm init -y
+          npm install --no-save --no-audit --no-fund leaflet@1.9.4
           rm -rf site
           mkdir -p site
           cp index.html styles.css media.js sync.js admin.js views.js app.js site/
