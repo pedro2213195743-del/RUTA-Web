@@ -7,26 +7,65 @@
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;"><button type="button" data-act="cam-id" data-slot="' + slot + '" class="ghostBtn" style="padding:6px 4px;font-size:11px;">📷 Cámara</button><button type="button" data-act="up-id" data-slot="' + slot + '" class="ghostBtn" style="padding:6px 4px;font-size:11px;">🖼️ Subir</button></div></div>';
   }
 
-  function renderAuthHtml(st) {
-    const savedHtml = st.authTab !== "admin" && st.savedUsers.length && !st.editingDocs
-      ? '<div style="margin-bottom:14px;"><span class="fieldLabel">Cuentas en este dispositivo</span><div style="display:grid;gap:6px;">' +
-        st.savedUsers.map((u, i) => {
-          const rg = st.drivers[u.id] || {}, ap = u.role === "driver" ? (rg.status || u.approvalStatus || "pending") : null;
-          return '<button type="button" class="suggestItem" data-act="pick-user" data-idx="' + i + '" style="border:1px solid #cbd5e1;border-radius:12px;">' +
-            M.avatarHtml(u.id, rg.selfieUrl || u.selfieUrl, rg.selfieThumb || u.selfieThumb, u.name, 38, false) +
-            '<div style="flex:1;min-width:0;"><b>' + esc(u.name) + ' · ' + (u.role === "driver" ? (ap === "approved" ? "Aprobado ✅" : ap === "rejected" ? "No autorizado 🚫" : "En revisión ⏳") : "Pasajero") + '</b>' +
-            '<small>Tel. ' + esc(u.phone) + (u.plates ? " · " + esc(u.vehicle) + " (" + esc(u.plates) + ")" : "") + '</small></div></button>';
-        }).join("") + '</div></div>'
-      : '';
+  function hasSelfieFor(u, drivers) {
+    if (!u) return false;
+    const d = M.loadLocalDocs(u.id), rg = (drivers && drivers[u.id]) || {};
+    return Boolean(d.selfie || u.selfieUrl || u.selfieThumb || rg.selfieUrl || rg.selfieThumb);
+  }
 
-    return '<div style="margin-bottom:12px;"><h2 style="font-size:18.5px;font-weight:900;">Registro e Identidad RUTA</h2><p style="font-size:12.5px;color:#64748b;margin-top:2px;">Seguridad con fotografía selfie en vivo obligatoria.</p></div>' + savedHtml +
-      '<div class="roleTabs" style="grid-template-columns:1fr 1fr 1fr;"><button type="button" data-act="tab-p" class="' + (st.authTab === "passenger" ? "roleTab active" : "roleTab") + '">🙋 Pasajero</button><button type="button" data-act="tab-d" class="' + (st.authTab === "driver" ? "roleTab active" : "roleTab") + '">🚘 Conductor</button><button type="button" data-act="tab-a" class="' + (st.authTab === "admin" ? "roleTab active" : "roleTab") + '">🛡️ Admin</button></div>' +
-      (st.authTab === "admin"
-        ? '<div style="display:grid;gap:10px;"><div><label class="fieldLabel">Contraseña maestra del Administrador</label><div style="display:flex;gap:6px;"><input id="admPwInp" type="' + (st.showPw ? "text" : "password") + '" class="textInput" placeholder="Ingresa contraseña maestra…" /><button type="button" data-act="toggle-pw" class="ghostBtn">' + (st.showPw ? "Ocultar" : "Ver") + '</button></div></div>' + (st.authErr ? '<div style="color:#dc2626;font-size:12.5px;font-weight:700;">' + esc(st.authErr) + '</div>' : '') + '<button type="button" data-act="adm-login" class="btnDark">Entrar al Panel de Administrador</button></div>'
-        : '<div style="display:grid;gap:10px;"><div><label class="fieldLabel">Nombre completo</label><input id="regName" class="textInput" value="' + esc(st.draftName) + '" placeholder="' + (st.authTab === "driver" ? "Ej. Roberto Méndez" : "Ej. Ana López") + '" /></div><div><label class="fieldLabel">Teléfono celular (10 dígitos)</label><input id="regPhone" class="textInput" inputmode="tel" value="' + esc(st.draftPhone) + '" placeholder="Ej. 2221234567" /></div>' +
-          '<div style="background:' + (st.draftSelfie ? "#ecfdf5" : "#f8fafc") + ';border:1.5px solid ' + (st.draftSelfie ? "#10b981" : "#cbd5e1") + ';border-radius:14px;padding:11px;display:flex;align-items:center;justify-content:space-between;gap:10px;"><div style="display:flex;align-items:center;gap:10px;min-width:0;">' + (st.draftSelfie ? '<img src="' + esc(st.draftSelfie) + '" class="avatarCircle" style="width:50px;height:50px;cursor:zoom-in;" data-zoom="' + esc(st.draftSelfie) + '" data-ztitle="Tu selfie en vivo" />' : '<div class="avatarCircle" style="width:48px;height:48px;font-size:20px;">🤳</div>') + '<div><div style="font-size:12.5px;font-weight:800;">' + (st.draftSelfie ? "✅ Selfie en vivo capturada" : "Fotografía Selfie en vivo *") + '</div><div style="font-size:11px;color:#475569;">Solo cámara frontal directa (no galería)</div></div></div><button type="button" data-act="cam-selfie" class="ghostBtn" style="background:#0f172a;color:#fff;border-color:#0f172a;">' + (st.draftSelfie ? "Repetir" : "📸 Tomar selfie") + '</button></div>' +
-          (st.authTab === "driver" ? '<div><label class="fieldLabel">Identificación oficial vigente por ambos lados *</label><div class="docGrid">' + idBoxHtml("front", "Frente (INE / Licencia)", st.draftFront) + idBoxHtml("back", "Reverso (INE / Licencia)", st.draftBack) + '</div></div><div style="display:grid;grid-template-columns:1.4fr 1fr;gap:8px;"><div><label class="fieldLabel">Vehículo y color</label><input id="regVeh" class="textInput" value="' + esc(st.draftVeh) + '" placeholder="Versa Blanco" /></div><div><label class="fieldLabel">Placas</label><input id="regPlt" class="textInput" value="' + esc(st.draftPlt) + '" placeholder="PUE-842-B" /></div></div><div><label class="fieldLabel">Mapa preferido</label><div class="navGrid"><button type="button" data-act="nav-waze" class="' + (st.authNav === "waze" ? "wazeBtn pref" : "wazeBtn") + '" style="cursor:pointer;">🟣 Waze</button><button type="button" data-act="nav-gmaps" class="' + (st.authNav === "gmaps" ? "gmapsBtn pref" : "gmapsBtn") + '" style="cursor:pointer;">🔵 Google Maps</button></div></div><div style="font-size:11.5px;color:#475569;background:#f8fafc;padding:8px 10px;border-radius:10px;border:1px solid #e2e8f0;">🛡️ El <b>Administrador</b> validará tu selfie e identificación por ambos lados antes de activar tu cuenta.</div>' : '') +
-          (st.authErr ? '<div style="color:#dc2626;font-size:12.5px;font-weight:700;">' + esc(st.authErr) + '</div>' : '') + '<button type="button" data-act="reg-submit" class="btnPrimary"' + (st.regBusy ? ' disabled' : '') + '>' + (st.regBusy ? "Subiendo fotografías…" : (st.authTab === "driver" ? "Enviar documentos al Administrador" : "Registrarme e ingresar como Pasajero")) + '</button></div>');
+  function renderAuthHtml(st) {
+    const savedPas = (st.savedUsers || []).find((u) => u.role === "passenger") || null;
+    const rawDrv = (st.savedUsers || []).find((u) => u.role === "driver") || null;
+    const rg = rawDrv ? (st.drivers[rawDrv.id] || {}) : {};
+    const savedDrv = rawDrv ? Object.assign({}, rawDrv, {
+      approvalStatus: rg.status || rawDrv.approvalStatus || "pending",
+      approvalProof: rg.proof || rawDrv.approvalProof,
+      decidedAt: rg.decidedAt || rawDrv.decidedAt,
+      selfieUrl: rg.selfieUrl || rawDrv.selfieUrl,
+      selfieThumb: rg.selfieThumb || rawDrv.selfieThumb,
+      idFrontUrl: rg.idFrontUrl || rawDrv.idFrontUrl,
+      idBackUrl: rg.idBackUrl || rawDrv.idBackUrl
+    }) : null;
+
+    const tabsHtml =
+      '<div style="margin-bottom:12px;"><h2 style="font-size:18.5px;font-weight:900;">Acceso RUTA</h2><p style="font-size:12.5px;color:#64748b;margin-top:2px;">Selecciona tu perfil activo en este dispositivo.</p></div>' +
+      '<div class="roleTabs" style="grid-template-columns:1fr 1fr 1fr;"><button type="button" data-act="tab-p" class="' + (st.authTab === "passenger" ? "roleTab active" : "roleTab") + '">🙋 Pasajero</button><button type="button" data-act="tab-d" class="' + (st.authTab === "driver" ? "roleTab active" : "roleTab") + '">🚘 Conductor</button><button type="button" data-act="tab-a" class="' + (st.authTab === "admin" ? "roleTab active" : "roleTab") + '">🛡️ Admin</button></div>';
+
+    if (st.authTab === "admin") {
+      return tabsHtml + '<div style="display:grid;gap:10px;"><div><label class="fieldLabel">Contraseña maestra del Administrador</label><div style="display:flex;gap:6px;"><input id="admPwInp" type="' + (st.showPw ? "text" : "password") + '" class="textInput" placeholder="Ingresa contraseña maestra…" /><button type="button" data-act="toggle-pw" class="ghostBtn">' + (st.showPw ? "Ocultar" : "Ver") + '</button></div></div>' + (st.authErr ? '<div style="color:#dc2626;font-size:12.5px;font-weight:700;">' + esc(st.authErr) + '</div>' : '') + '<button type="button" data-act="adm-login" class="btnDark">Entrar al Panel de Administrador</button></div>';
+    }
+
+    if (st.authTab === "passenger" && savedPas && !st.editingDocs) {
+      const okS = hasSelfieFor(savedPas, st.drivers);
+      return tabsHtml + '<div style="display:grid;gap:12px;"><div class="personBanner" style="background:#ecfdf5;border-color:#10b981;padding:14px;">' +
+        M.avatarHtml(savedPas.id, savedPas.selfieUrl, savedPas.selfieThumb, savedPas.name, 56, true) +
+        '<div style="flex:1;min-width:0;"><div style="font-size:11px;font-weight:800;color:#047857;text-transform:uppercase;">Cuenta de Pasajero Registrada ✅</div><b style="font-size:16px;display:block;margin-top:2px;">' + esc(savedPas.name) + '</b><span style="font-size:12.5px;color:#334155;">Tel. ' + esc(savedPas.phone) + '</span></div></div>' +
+        (okS ? '<button type="button" data-act="enter-pas" class="btnPrimary">Entrar a pedir taxi como ' + esc(savedPas.name.split(" ")[0]) + '</button>'
+             : '<button type="button" data-act="quick-selfie-pas" class="btnPrimary"' + (st.regBusy ? ' disabled' : '') + '>' + (st.regBusy ? "Guardando selfie…" : "📸 Tomar mi selfie en vivo y entrar") + '</button>') +
+      '</div>';
+    }
+
+    if (st.authTab === "driver" && savedDrv && savedDrv.approvalStatus === "approved" && !st.editingDocs) {
+      const okS = hasSelfieFor(savedDrv, st.drivers);
+      return tabsHtml + '<div style="display:grid;gap:12px;"><div class="personBanner" style="background:#ecfdf5;border-color:#10b981;padding:14px;">' +
+        M.avatarHtml(savedDrv.id, savedDrv.selfieUrl, savedDrv.selfieThumb, savedDrv.name, 56, true) +
+        '<div style="flex:1;min-width:0;"><div style="font-size:11px;font-weight:800;color:#047857;text-transform:uppercase;">Conductor Aprobado ✅</div><b style="font-size:16px;display:block;margin-top:2px;">' + esc(savedDrv.name) + '</b><span style="font-size:12.5px;color:#334155;">' + esc(savedDrv.vehicle) + ' · Placas <b>' + esc(savedDrv.plates) + '</b></span></div></div>' +
+        (okS ? '<button type="button" data-act="enter-drv" class="btnPrimary">Entrar a Modo Conductor</button>'
+             : '<button type="button" data-act="quick-selfie-drv" class="btnPrimary"' + (st.regBusy ? ' disabled' : '') + '>' + (st.regBusy ? "Guardando selfie…" : "📸 Tomar mi selfie en vivo y entrar") + '</button>') +
+      '</div>';
+    }
+
+    if (st.authTab === "driver" && savedDrv && savedDrv.approvalStatus === "pending" && !st.editingDocs) {
+      return tabsHtml + '<div style="display:grid;gap:12px;"><div class="personBanner" style="background:#fffbeb;border-color:#fde68a;padding:14px;">' +
+        M.avatarHtml(savedDrv.id, savedDrv.selfieUrl, savedDrv.selfieThumb, savedDrv.name, 54, true) +
+        '<div style="flex:1;min-width:0;"><div style="font-size:11px;font-weight:800;color:#b45309;text-transform:uppercase;">Solicitud en revisión ⏳</div><b style="font-size:15.5px;display:block;margin-top:2px;">' + esc(savedDrv.name) + '</b><span style="font-size:12px;color:#475569;">' + esc(savedDrv.vehicle) + ' (' + esc(savedDrv.plates) + ') · En espera del Administrador</span></div></div>' +
+        '<button type="button" data-act="enter-drv" class="btnDark">Ver estado de mi solicitud</button></div>';
+    }
+
+    return tabsHtml + '<div style="display:grid;gap:10px;"><div><label class="fieldLabel">Nombre completo</label><input id="regName" class="textInput" value="' + esc(st.draftName) + '" placeholder="' + (st.authTab === "driver" ? "Ej. Roberto Méndez" : "Ej. Ana López") + '" /></div><div><label class="fieldLabel">Teléfono celular (10 dígitos)</label><input id="regPhone" class="textInput" inputmode="tel" value="' + esc(st.draftPhone) + '" placeholder="Ej. 2221234567" /></div>' +
+      '<div style="background:' + (st.draftSelfie ? "#ecfdf5" : "#f8fafc") + ';border:1.5px solid ' + (st.draftSelfie ? "#10b981" : "#cbd5e1") + ';border-radius:14px;padding:11px;display:flex;align-items:center;justify-content:space-between;gap:10px;"><div style="display:flex;align-items:center;gap:10px;min-width:0;">' + (st.draftSelfie ? '<img src="' + esc(st.draftSelfie) + '" class="avatarCircle" style="width:50px;height:50px;cursor:zoom-in;" data-zoom="' + esc(st.draftSelfie) + '" data-ztitle="Tu selfie en vivo" />' : '<div class="avatarCircle" style="width:48px;height:48px;font-size:20px;">🤳</div>') + '<div><div style="font-size:12.5px;font-weight:800;">' + (st.draftSelfie ? "✅ Selfie en vivo capturada" : "Fotografía Selfie en vivo *") + '</div><div style="font-size:11px;color:#475569;">Solo cámara frontal directa (no galería)</div></div></div><button type="button" data-act="cam-selfie" class="ghostBtn" style="background:#0f172a;color:#fff;border-color:#0f172a;">' + (st.draftSelfie ? "Repetir" : "📸 Tomar selfie") + '</button></div>' +
+      (st.authTab === "driver" ? '<div><label class="fieldLabel">Identificación oficial vigente por ambos lados *</label><div class="docGrid">' + idBoxHtml("front", "Frente (INE / Licencia)", st.draftFront) + idBoxHtml("back", "Reverso (INE / Licencia)", st.draftBack) + '</div></div><div style="display:grid;grid-template-columns:1.4fr 1fr;gap:8px;"><div><label class="fieldLabel">Vehículo y color</label><input id="regVeh" class="textInput" value="' + esc(st.draftVeh) + '" placeholder="Versa Blanco" /></div><div><label class="fieldLabel">Placas</label><input id="regPlt" class="textInput" value="' + esc(st.draftPlt) + '" placeholder="PUE-842-B" /></div></div><div><label class="fieldLabel">Mapa preferido</label><div class="navGrid"><button type="button" data-act="nav-waze" class="' + (st.authNav === "waze" ? "wazeBtn pref" : "wazeBtn") + '" style="cursor:pointer;">🟣 Waze</button><button type="button" data-act="nav-gmaps" class="' + (st.authNav === "gmaps" ? "gmapsBtn pref" : "gmapsBtn") + '" style="cursor:pointer;">🔵 Google Maps</button></div></div><div style="font-size:11.5px;color:#475569;background:#f8fafc;padding:8px 10px;border-radius:10px;border:1px solid #e2e8f0;">🛡️ El <b>Administrador</b> validará tu selfie e identificación por ambos lados antes de activar tu cuenta.</div>' : '') +
+      (st.authErr ? '<div style="color:#dc2626;font-size:12.5px;font-weight:700;">' + esc(st.authErr) + '</div>' : '') + '<button type="button" data-act="reg-submit" class="btnPrimary"' + (st.regBusy ? ' disabled' : '') + '>' + (st.regBusy ? "Subiendo fotografías…" : (st.authTab === "driver" ? "Enviar documentos al Administrador" : "Registrarme e ingresar como Pasajero")) + '</button></div>';
   }
 
   function renderPassengerHtml(st, pR) {
@@ -45,8 +84,8 @@
   }
 
   function renderDriverHtml(st, dR, openList, earn) {
-    const user = st.user, pref = user.navApp || "waze";
-    const navBtns = (lat, lng) => '<div class="navGrid"><a class="' + (pref === "waze" ? "wazeBtn pref" : "wazeBtn") + '" href="' + S.wazeUrl(lat, lng) + '" target="_blank" rel="noreferrer">🟣 Ir con Waze</a><a class="' + (pref === "gmaps" ? "gmapsBtn pref" : "gmapsBtn") + '" href="' + S.gmapsUrl(lat, lng) + '" target="_blank" rel="noreferrer">🔵 Google Maps</a></div>';
+    const user = st.user, pref = user.navApp || "waze", extAttr = window.RutaNative ? '' : ' target="_blank" rel="noreferrer"';
+    const navBtns = (lat, lng) => '<div class="navGrid"><a class="' + (pref === "waze" ? "wazeBtn pref" : "wazeBtn") + '" href="' + S.wazeUrl(lat, lng) + '"' + extAttr + '>🟣 Ir con Waze</a><a class="' + (pref === "gmaps" ? "gmapsBtn pref" : "gmapsBtn") + '" href="' + S.gmapsUrl(lat, lng) + '"' + extAttr + '>🔵 Google Maps</a></div>';
     let dh = '<div class="driverHero"><div style="display:flex;align-items:center;gap:10px;">' + M.avatarHtml(user.id, user.selfieUrl, user.selfieThumb, user.name, 46, true) + '<div><div style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;">Ganancias hoy · ' + esc(user.plates) + '</div><div style="font-size:22px;font-weight:900;margin-top:1px;">$' + earn + ' MXN</div></div></div><button type="button" data-act="d-online" style="padding:10px 13px;border-radius:11px;border:none;font-weight:800;font-size:12.5px;cursor:pointer;background:' + (st.online ? "#ef4444" : "#10b981") + ';color:#fff;">' + (st.online ? "Desconectarme" : "Conectarme") + '</button></div>' +
       '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:8px;"><span style="font-size:12px;font-weight:700;color:#475569;">Abrir rutas con:</span><div style="display:flex;gap:6px;"><button type="button" data-act="d-waze" class="ghostBtn" style="' + (pref === "waze" ? "background:#4f46e5;color:#fff;border-color:#4f46e5;" : "") + '">🟣 Waze</button><button type="button" data-act="d-gmaps" class="ghostBtn" style="' + (pref === "gmaps" ? "background:#2563eb;color:#fff;border-color:#2563eb;" : "") + '">🔵 Google Maps</button></div></div>';
     if (dR) {
