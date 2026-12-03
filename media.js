@@ -116,6 +116,14 @@
       }
       activeStream = st; vid.srcObject = st; await vid.play().catch(() => {});
     } catch (e) {
+      if (window.RutaCamera && window.RutaCamera.captureLiveOnly) {
+        window.__onRutaNativeCamera = async (d, err) => {
+          if (d) { const out = await resizeDataUrl(d, mode === "selfie" ? 360 : 840, mode === "selfie" ? 360 : 540, mode === "selfie", 0.76); modal.classList.add("hidden"); if (camDoneCb) camDoneCb(out); }
+          else { errEl.textContent = err || "No se pudo abrir la cámara."; errEl.classList.remove("hidden"); }
+        };
+        window.RutaCamera.captureLiveOnly(mode === "selfie");
+        return;
+      }
       errEl.textContent = "Permite el acceso a la cámara en tu navegador. Por seguridad no se permiten fotos de galería para la selfie.";
       errEl.classList.remove("hidden");
     }
