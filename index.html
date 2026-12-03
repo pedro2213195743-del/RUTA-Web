@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
-  <title>RUTA · Movilidad Multi-Usuario</title>
+  <title>RUTA · Pasajeros, Conductores y Admin</title>
   <link rel="stylesheet" href="leaflet.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -20,12 +20,14 @@
         <div class="brandLogo">R</div>
         <div class="userMeta">
           <div id="hdrName" class="userName">RUTA Movilidad</div>
-          <div id="hdrSub" class="userSub">Registro por Pasajero y Conductor</div>
+          <div id="hdrSub" class="userSub">Pasajeros · Conductores · Admin</div>
         </div>
       </div>
       <button type="button" id="switchUserBtn" class="ghostBtn hidden">Cambiar cuenta</button>
     </header>
     <div id="authSection" class="card"></div>
+    <div id="adminSection" class="hidden" style="display:grid;gap:12px;"></div>
+    <div id="pendingSection" class="card hidden"></div>
     <div id="mainSection" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
       <div class="mapCard">
         <div id="mapCanvas" class="mapCanvas"></div>
@@ -37,6 +39,7 @@
   </div>
   <script src="leaflet.js"></script>
   <script src="sync.js"></script>
+  <script src="admin.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
