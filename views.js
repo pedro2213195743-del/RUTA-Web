@@ -13,6 +13,23 @@
     return Boolean(d.selfie || u.selfieUrl || u.selfieThumb || rg.selfieUrl || rg.selfieThumb);
   }
 
+  function renderSuggestItemsHtml(hits, actName, icon, isLoading) {
+    let html = isLoading ? '<div style="font-size:11.5px;color:#059669;font-weight:700;margin-top:5px;">🔎 Buscando calles, números y colonias…</div>' : '';
+    if (hits && hits.length) {
+      html += '<div class="suggestList">' + hits.map((h, i) =>
+        '<button type="button" class="suggestItem" data-act="' + actName + '" data-idx="' + i + '">' +
+          '<span style="margin-top:2px;">' + icon + '</span>' +
+          '<div style="min-width:0;flex:1;">' +
+            '<b>' + esc(h.name) + '</b>' +
+            (h.colonia ? '<span class="coloniaBadge">' + esc(S.formatColoniaLabel(h.colonia)) + '</span>' : '') +
+            '<small>' + esc(h.sub) + '</small>' +
+          '</div>' +
+        '</button>'
+      ).join("") + '</div>';
+    }
+    return html;
+  }
+
   function renderAuthHtml(st) {
     const savedPas = (st.savedUsers || []).find((u) => u.role === "passenger") || null;
     const rawDrv = (st.savedUsers || []).find((u) => u.role === "driver") || null;
@@ -78,9 +95,42 @@
         (pR.status !== "searching" ? '<div style="display:flex;gap:6px;"><input id="pChatInp" class="textInput" style="padding:9px 11px;font-size:13.5px;" placeholder="Mensaje al conductor…" /><button type="button" data-act="p-chat" class="ghostBtn">Enviar</button></div>' : '') +
         (pR.status !== "started" ? '<button type="button" data-act="p-cancel" class="ghostBtn" style="width:100%;padding:10px;">Cancelar solicitud</button>' : '') + '</div>';
     }
-    return '<div style="display:grid;gap:11px;"><div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:9px 11px;"><div style="display:flex;justify-content:space-between;align-items:center;"><span class="fieldLabel" style="margin-bottom:0;color:#059669;">● Punto de partida</span><div style="display:flex;gap:5px;"><button type="button" data-act="orig-gps" class="ghostBtn" style="padding:4px 8px;font-size:11px;">📍 GPS</button><button type="button" data-act="orig-edit" class="ghostBtn" style="padding:4px 8px;font-size:11px;">' + (st.editingOrig ? "Cerrar" : "Escribir") + '</button></div></div>' + (!st.editingOrig ? '<div style="font-size:13.5px;font-weight:700;margin-top:3px;">' + esc(st.origin.label) + '</div>' : '<div style="margin-top:6px;"><input id="origInp" class="textInput" value="' + esc(st.origQuery) + '" placeholder="Escribe calle y número de salida…" />' + (st.origHits.length ? '<div class="suggestList">' + st.origHits.map((h, i) => '<button type="button" class="suggestItem" data-act="pick-orig" data-idx="' + i + '"><span>📍</span><div><b>' + esc(h.name) + '</b><small>' + esc(h.sub) + '</small></div></button>').join("") + '</div>' : '') + '</div>') + '</div>' +
-      '<div><label class="fieldLabel">¿A dónde vamos?</label><div class="destBox"><span>🔍</span><input id="destInp" class="destInput" value="' + esc(st.destQuery) + '" placeholder="Calle, número, colonia o lugar…" />' + (st.destQuery ? '<button type="button" data-act="clr-dest" class="ghostBtn" style="padding:4px 8px;">✕</button>' : '') + '<button type="button" data-act="search-now" class="ghostBtn" style="background:#0f172a;color:#fff;border-color:#0f172a;">Buscar</button></div>' + (st.destHits.length ? '<div class="suggestList">' + st.destHits.map((h, i) => '<button type="button" class="suggestItem" data-act="pick-dest" data-idx="' + i + '"><span>🏁</span><div><b>' + esc(h.name) + '</b><small>' + esc(h.sub) + '</small></div></button>').join("") + '</div>' : '') + '</div>' +
-      (st.dest && st.quote ? '<div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:16px;padding:12px;display:grid;gap:10px;"><div class="personBanner" style="padding:8px 10px;">' + M.avatarHtml(user.id, user.selfieUrl, user.selfieThumb, user.name, 44, true) + '<div style="flex:1;min-width:0;"><b style="font-size:13.5px;display:block;">Pasajero: ' + esc(user.name) + '</b><span style="font-size:11.5px;color:#64748b;">' + st.quote.km + ' km · ~' + st.quote.min + ' min · $15/km</span></div><strong style="font-size:19px;">$' + st.quote.mxn + ' MXN</strong></div><button type="button" data-act="req-ride" class="btnPrimary">Solicitar taxi · $' + st.quote.mxn + ' MXN</button></div>' : '') + '</div>';
+
+    const shownDestLbl = st.dest ? S.attachNumRef(st.destBaseLabel || st.dest.label, st.destNum) : "";
+
+    return '<div style="display:grid;gap:11px;">' +
+      '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:9px 11px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;"><span class="fieldLabel" style="margin-bottom:0;color:#059669;">● Punto de partida</span><div style="display:flex;gap:5px;"><button type="button" data-act="orig-gps" class="ghostBtn" style="padding:4px 8px;font-size:11px;">📍 GPS</button><button type="button" data-act="orig-edit" class="ghostBtn" style="padding:4px 8px;font-size:11px;">' + (st.editingOrig ? "Cerrar" : "Escribir") + '</button></div></div>' +
+        (!st.editingOrig
+          ? '<div style="font-size:13.5px;font-weight:700;margin-top:3px;">' + esc(st.origin.label) + '</div>'
+          : '<div style="margin-top:7px;">' +
+              '<div style="display:flex;gap:6px;"><input id="origInp" class="textInput" style="padding:9px 11px;font-size:13.5px;" value="' + esc(st.origQuery) + '" placeholder="Calle y número (ej. 141 Poniente 302)…" /><button type="button" data-act="orig-search-now" class="ghostBtn" style="background:#0f172a;color:#fff;border-color:#0f172a;">Buscar</button></div>' +
+              '<div class="addrHelperRow"><input id="origColInp" class="miniInput" value="' + esc(st.origCol || "") + '" placeholder="Colonia o barrio (opcional)" /><input id="origNumInp" class="miniInput" value="' + esc(st.origNum || "") + '" placeholder="Núm. / ref. (ej. #14)" /></div>' +
+              '<div id="origSuggestWrap">' + renderSuggestItemsHtml(st.origHits, "pick-orig", "📍", st.origLoading) + '</div>' +
+            '</div>') +
+      '</div>' +
+
+      '<div>' +
+        '<label class="fieldLabel">¿A dónde vamos?</label>' +
+        '<div class="destBox"><span>🔍</span><input id="destInp" class="destInput" value="' + esc(st.dest && !st.destQuery ? st.dest.label : st.destQuery) + '" placeholder="Calle y número, colonia o lugar…" />' +
+          ((st.destQuery || st.dest || st.destCol || st.destNum) ? '<button type="button" data-act="clr-dest" class="ghostBtn" style="padding:4px 8px;">✕</button>' : '') +
+          '<button type="button" data-act="search-now" class="ghostBtn" style="background:#0f172a;color:#fff;border-color:#0f172a;">Buscar</button>' +
+        '</div>' +
+        '<div class="addrHelperRow">' +
+          '<input id="destColInp" class="miniInput" value="' + esc(st.destCol || "") + '" placeholder="Colonia o barrio (ej. Castillotla)" />' +
+          '<input id="destNumInp" class="miniInput" value="' + esc(st.destNum || "") + '" placeholder="Núm. ext/int o referencia" />' +
+        '</div>' +
+        '<div id="destSuggestWrap">' + renderSuggestItemsHtml(st.destHits, "pick-dest", "🏁", st.destLoading) + '</div>' +
+      '</div>' +
+
+      (st.dest && st.quote
+        ? '<div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:16px;padding:12px;display:grid;gap:10px;">' +
+            '<div style="font-size:12px;color:#334155;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:6px 9px;font-weight:700;">🏁 Destino: <b id="destPreviewLbl">' + esc(shownDestLbl) + '</b></div>' +
+            '<div class="personBanner" style="padding:8px 10px;">' + M.avatarHtml(user.id, user.selfieUrl, user.selfieThumb, user.name, 44, true) + '<div style="flex:1;min-width:0;"><b style="font-size:13.5px;display:block;">Pasajero: ' + esc(user.name) + '</b><span style="font-size:11.5px;color:#64748b;">' + st.quote.km + ' km · ~' + st.quote.min + ' min · $15/km</span></div><strong style="font-size:19px;">$' + st.quote.mxn + ' MXN</strong></div>' +
+            '<button type="button" data-act="req-ride" class="btnPrimary">Solicitar taxi · $' + st.quote.mxn + ' MXN</button>' +
+          '</div>'
+        : '') +
+    '</div>';
   }
 
   function renderDriverHtml(st, dR, openList, earn) {
@@ -100,5 +150,5 @@
     return dh;
   }
 
-  window.RutaViews = { renderAuthHtml, renderPassengerHtml, renderDriverHtml };
+  window.RutaViews = { renderAuthHtml, renderPassengerHtml, renderDriverHtml, renderSuggestItemsHtml };
 })();
