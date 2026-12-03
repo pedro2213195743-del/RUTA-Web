@@ -12,6 +12,7 @@
   const LIVE = P + NT + "/ruta_puebla_v29_multi_8f3a1c";
   const DRV_LIVE = P + NT + "/ruta_puebla_v30_drivers_7e3d9f";
   const EXPECTED_K2 = "d42db369ce196118cedf268e414a4f67b58811aa59f50f63e9b38322fb05e564";
+  const DIACRITICS_RX = new RegExp("[" + String.fromCharCode(768) + "-" + String.fromCharCode(879) + "]", "g");
 
   async function sha256Hex(txt) {
     const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
@@ -48,7 +49,15 @@
   const gmapsUrl = (lat, lng) => P + GM + "/maps/dir/?api=1&destination=" + lat + "," + lng + "&travelmode=driving";
 
   function normStr(s) {
-    return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    return String(s || "").normalize("NFD").replace(DIACRITICS_RX, "").toLowerCase().trim();
+  }
+
+  function splitSpaces(s) {
+    return String(s || "").trim().split(" ").map((w) => w.trim()).filter(Boolean);
+  }
+
+  function isHouseNumToken(tok) {
+    return /^[0-9]{1,5}([A-Za-z]|-[A-Za-z0-9]+)?$/.test(tok);
   }
 
   function distKm(lat1, lng1, lat2, lng2) {
@@ -63,20 +72,47 @@
     return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(tm));
   }
 
+  const ABBR_MAP = {
+    "priv": "Privada", "priv.": "Privada",
+    "cerr": "Cerrada", "cerr.": "Cerrada",
+    "prol": "Prolongación", "prol.": "Prolongación",
+    "blvd": "Boulevard", "blvd.": "Boulevard",
+    "av": "Avenida", "av.": "Avenida",
+    "calz": "Calzada", "calz.": "Calzada",
+    "and": "Andador", "and.": "Andador",
+    "ret": "Retorno", "ret.": "Retorno",
+    "diag": "Diagonal", "diag.": "Diagonal",
+    "pte": "Poniente", "pte.": "Poniente",
+    "ote": "Oriente", "ote.": "Oriente",
+    "nte": "Norte", "nte.": "Norte"
+  };
+
+  function stripColPrefix(txt) {
+    const words = splitSpaces(txt);
+    if (words.length >= 2) {
+      const w0 = normStr(words[0]).replace(/[.]/g, "");
+      if (["col", "colonia", "fracc", "fraccionamiento"].indexOf(w0) !== -1) {
+        return words.slice(1).join(" ");
+      }
+    }
+    return words.join(" ");
+  }
+
   function formatColoniaLabel(col) {
     const c = String(col || "").trim();
     if (!c) return "";
-    if (/^(?:col\.|colonia|barrio|fracc|unidad|u\.h\.)/i.test(c)) return c;
+    const w0 = normStr(splitSpaces(c)[0] || "").replace(/[.]/g, "");
+    if (["col", "colonia", "barrio", "fracc", "fraccionamiento", "unidad", "uh"].indexOf(w0) !== -1) return c;
     return "Col. " + c;
   }
 
   function attachNumRef(baseLabel, rawNumRef) {
     const ref = String(rawNumRef || "").trim();
     if (!ref) return baseLabel;
-    const cleanRef = ref.replace(/^#\s*/, "");
+    const cleanRef = ref.replace(/^#+/, "").trim();
     if (String(baseLabel || "").toLowerCase().indexOf(cleanRef.toLowerCase()) !== -1) return baseLabel;
     const parts = String(baseLabel || "").split(",");
-    if (/^\d+[A-Za-z0-9\-]*$/.test(cleanRef)) {
+    if (/^[0-9]+[A-Za-z0-9-]*$/.test(cleanRef)) {
       parts[0] = parts[0].trim() + " #" + cleanRef;
       return parts.join(",");
     }
@@ -94,69 +130,69 @@
         s = parts[0];
         col = parts.slice(1).join(", ");
       }
-    } else if (!col) {
-      const colInline = s.match(/\s+(?:col\.?|colonia|fracc\.?|fraccionamiento)\s+(.+)$/i);
-      if (colInline && (colInline.index || 0) > 2) {
-        col = colInline[1].trim();
-        s = s.slice(0, colInline.index).trim();
-      }
-    }
-    s = s.replace(/^(?:col\.?|colonia)\s+/i, "").trim();
-    col = col.replace(/^(?:col\.?|colonia|fracc\.?|fraccionamiento)\s+/i, "").trim();
-
-    const hashMatch = s.match(/(?:#\s*|\bno\.?\s+|\bnum\.?\s+|\bnúm\.?\s+)([0-9]+[A-Za-z0-9\-]*)\b/i);
-    if (hashMatch) {
-      if (!explicitNum) explicitNum = hashMatch[1];
-      s = (s.slice(0, hashMatch.index) + " " + s.slice((hashMatch.index || 0) + hashMatch[0].length)).replace(/\s+/g, " ").trim();
     }
 
-    s = s
-      .replace(/\bpriv\.?(?=\s)/gi, "Privada")
-      .replace(/\bcerr\.?(?=\s)/gi, "Cerrada")
-      .replace(/\bprol\.?(?=\s)/gi, "Prolongación")
-      .replace(/\bblvd\.?(?=\s)/gi, "Boulevard")
-      .replace(/\bav\.?(?=\s)/gi, "Avenida")
-      .replace(/\bcalz\.?(?=\s)/gi, "Calzada")
-      .replace(/\band\.?(?=\s)/gi, "Andador")
-      .replace(/\bret\.?(?=\s)/gi, "Retorno")
-      .replace(/\bdiag\.?(?=\s)/gi, "Diagonal")
-      .replace(/\bpte\.?\b/gi, "Poniente")
-      .replace(/\bote\.?\b/gi, "Oriente")
-      .replace(/\bnte\.?\b/gi, "Norte")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    let detectedNum = explicitNum.replace(/^#\s*/, "").trim();
-    let streetBase = s;
-    if (!detectedNum) {
-      const trail = s.match(/^(.+?)\s+(\d{1,5}(?:[A-Za-z]|\-[A-Za-z0-9]+)?)$/);
-      if (trail) {
-        const prefix = trail[1].trim();
-        const numCand = trail[2].trim();
-        if (!/^(?:calle|avenida|privada|cerrada|andador|retorno|boulevard|prolongacion|diagonal|seccion|ruta|manzana|lote)$/i.test(normStr(prefix))) {
-          streetBase = prefix;
-          detectedNum = numCand;
-        }
-      }
-    } else {
-      const pureDigits = detectedNum.split(/\s+/)[0];
-      if (pureDigits) {
-        const rxEnd = new RegExp("\\s+#?" + pureDigits.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i");
-        streetBase = streetBase.replace(rxEnd, "").trim();
+    let words = splitSpaces(s);
+    if (!col && words.length >= 3) {
+      const colIdx = words.findIndex((w, i) => i >= 1 && ["col", "col.", "colonia", "fracc", "fracc.", "fraccionamiento"].indexOf(normStr(w)) !== -1);
+      if (colIdx > 0 && colIdx < words.length - 1) {
+        col = words.slice(colIdx + 1).join(" ");
+        words = words.slice(0, colIdx);
       }
     }
 
-    const pueNumStreet = /^(\d{1,3}[A-Za-z]?)\s+(Norte|Sur|Oriente|Poniente)\b/i.test(streetBase)
-      ? "Calle " + streetBase
-      : streetBase;
+    if (words.length >= 2 && ["col", "col.", "colonia"].indexOf(normStr(words[0])) !== -1) {
+      words = words.slice(1);
+    }
+    col = stripColPrefix(col);
+
+    const kept = [];
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      const wl = normStr(w);
+      if (w.indexOf("#") === 0 && w.length > 1 && isHouseNumToken(w.slice(1))) {
+        if (!explicitNum) explicitNum = w.slice(1);
+        continue;
+      }
+      if ((w === "#" || ["no", "no.", "num", "num."].indexOf(wl) !== -1) && i + 1 < words.length && isHouseNumToken(words[i + 1])) {
+        if (!explicitNum) explicitNum = words[i + 1];
+        i++;
+        continue;
+      }
+      kept.push(ABBR_MAP[wl] || w);
+    }
+
+    let detectedNum = explicitNum.indexOf("#") === 0 ? explicitNum.slice(1).trim() : explicitNum;
+    if (!detectedNum && kept.length >= 2 && isHouseNumToken(kept[kept.length - 1])) {
+      const prefixNorm = normStr(kept.slice(0, -1).join(" "));
+      if (["calle", "avenida", "privada", "cerrada", "andador", "retorno", "boulevard", "prolongacion", "diagonal", "seccion", "ruta", "manzana", "lote"].indexOf(prefixNorm) === -1) {
+        detectedNum = kept[kept.length - 1];
+        kept.pop();
+      }
+    } else if (detectedNum && kept.length >= 2) {
+      const firstNumTok = (splitSpaces(detectedNum)[0] || "").replace(/^#/, "");
+      if (firstNumTok && kept[kept.length - 1].replace(/^#/, "").toLowerCase() === firstNumTok.toLowerCase()) {
+        kept.pop();
+      }
+    }
+
+    const streetBase = kept.join(" ");
+    const isPueNum = kept.length >= 2 && /^[0-9]{1,3}[A-Za-z]?$/.test(kept[0]) && ["norte", "sur", "oriente", "poniente"].indexOf(normStr(kept[1])) !== -1;
+    const pueNumStreet = isPueNum ? "Calle " + streetBase : streetBase;
 
     return { streetBase: streetBase, pueNumStreet: pueNumStreet, colonia: col, houseNum: detectedNum };
   }
 
+  function titleContainsNum(cleanTitle, numToken) {
+    if (!numToken) return false;
+    const target = numToken.toLowerCase().replace(/^#/, "");
+    return splitSpaces(cleanTitle).some((w) => w.replace(/^#/, "").replace(/[,.;]/g, "").toLowerCase() === target);
+  }
+
   function buildHit(titleBase, houseNum, colonia, cp, city, lat, lng, bias) {
     const cleanTitle = String(titleBase || "").trim();
-    const numToken = String(houseNum || "").split(/\s+/)[0] || "";
-    const hasNumAlready = numToken && new RegExp("(?:^|\\s|#)" + numToken.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:\\b|$)", "i").test(cleanTitle);
+    const numToken = splitSpaces(houseNum)[0] || "";
+    const hasNumAlready = titleContainsNum(cleanTitle, numToken);
     const nameWithNum = houseNum && cleanTitle && !hasNumAlready && normStr(cleanTitle) !== normStr(colonia)
       ? cleanTitle + " #" + houseNum
       : cleanTitle;
@@ -176,6 +212,11 @@
     };
   }
 
+  function cleanCity(raw) {
+    const t = String(raw || "").trim();
+    return normStr(t) === "heroica puebla de zaragoza" ? "Puebla" : t;
+  }
+
   async function fetchArcColonia(lat, lng) {
     try {
       const r = await fetchQuick(P + AG + "/arcgis/rest/services/World/GeocodeServer/reverseGeocode?location=" + lng + "," + lat + "&langCode=ES&outSR=4326&forStorage=false&f=json", 2800);
@@ -185,7 +226,7 @@
           st: String(a.Address || a.PlaceName || "").trim(),
           col: String(a.Neighborhood || a.District || "").trim(),
           cp: String(a.Postal || "").trim(),
-          city: String(a.City || a.Subregion || "").replace(/^Heroica Puebla de Zaragoza$/i, "Puebla").trim()
+          city: cleanCity(a.City || a.Subregion || "")
         };
       }
     } catch (e) {}
@@ -222,7 +263,8 @@
     const extent = west + "," + south + "," + east + "," + north;
     const viewbox = west + "," + north + "," + east + "," + south;
 
-    const streetWithNum = [pueNumStreet, houseNum.split(/\s+/)[0] || ""].filter(Boolean).join(" ");
+    const numFirst = splitSpaces(houseNum)[0] || "";
+    const streetWithNum = [pueNumStreet, numFirst].filter(Boolean).join(" ");
     const qArcFull = [streetWithNum || colonia, streetWithNum && colonia ? colonia : "", cityHint].filter(Boolean).join(", ");
     const qNomWithCol = [pueNumStreet || colonia, pueNumStreet && colonia ? colonia : "", cityHint].filter(Boolean).join(", ");
     const qNomStreetOnly = [pueNumStreet || colonia, cityHint].filter(Boolean).join(", ");
@@ -245,18 +287,18 @@
       const placeName = String(at.PlaceName || "").trim();
       const col = String(at.Nbrhd || at.District || "").trim();
       const cp = String(at.Postal || "").trim();
-      const city = String(at.City || at.Subregion || "").replace(/^Heroica Puebla de Zaragoza$/i, "Puebla").trim();
+      const city = cleanCity(at.City || at.Subregion || "");
       const addrType = String(at.Addr_type || "");
 
       let baseTitle = "";
-      if (stAddr) baseTitle = addNum ? (stName || stAddr.replace(/\s+\d+.*$/, "")) + " #" + addNum : stAddr;
+      if (stAddr) baseTitle = addNum && stName ? stName + " #" + addNum : stAddr;
       else if (stName) baseTitle = stName;
       else if (placeName) baseTitle = placeName;
       else baseTitle = String(at.ShortLabel || String(at.Match_addr || c.address || "").split(",")[0] || "").trim();
 
       const finalNum = addNum ? "" : ((stName || addrType === "StreetName" || addrType === "StreetAddress") ? houseNum : "");
       const hit = buildHit(baseTitle, finalNum, col, cp, city, lat, lng, bias);
-      const exactNumBonus = houseNum && addNum && addNum === houseNum.split(/\s+/)[0] ? 50 : ((addrType === "PointAddress" || addrType === "StreetAddress") ? 22 : 0);
+      const exactNumBonus = numFirst && addNum && addNum === numFirst ? 50 : ((addrType === "PointAddress" || addrType === "StreetAddress") ? 22 : 0);
       rawItems.push(Object.assign({}, hit, { scoreBoost: (boost || 0) + exactNumBonus }));
     };
 
@@ -268,11 +310,11 @@
       const osmNum = String(ad.house_number || "").trim();
       const col = String(ad.neighbourhood || ad.suburb || ad.quarter || ad.residential || ad.hamlet || ad.allotments || ad.city_district || ad.village || "").trim();
       const cp = String(ad.postcode || "").trim();
-      const city = String(ad.city || ad.town || ad.municipality || ad.county || "").replace(/^Heroica Puebla de Zaragoza$/i, "Puebla").trim();
+      const city = cleanCity(ad.city || ad.town || ad.municipality || ad.county || "");
       const baseTitle = road ? (osmNum ? road + " #" + osmNum : road) : String(it.name || String(it.display_name || "").split(",")[0] || "").trim();
       const useNum = !osmNum && road ? houseNum : "";
       const hit = buildHit(baseTitle, useNum, col, cp, city, lat, lng, bias);
-      rawItems.push(Object.assign({}, hit, { scoreBoost: (boost || 0) + (osmNum && osmNum === houseNum.split(/\s+/)[0] ? 50 : 20) }));
+      rawItems.push(Object.assign({}, hit, { scoreBoost: (boost || 0) + (numFirst && osmNum && osmNum === numFirst ? 50 : 20) }));
     };
 
     const tasks = [
@@ -295,7 +337,7 @@
             if (distKm(bias.lat, bias.lng, lat, lng) > 95) return;
             const road = String(pr.street || "").trim(), pNum = String(pr.housenumber || "").trim();
             const col = String(pr.district || pr.suburb || pr.locality || "").trim(), cp = String(pr.postcode || "").trim();
-            const city = String(pr.city || pr.county || "").replace(/^Heroica Puebla de Zaragoza$/i, "Puebla").trim();
+            const city = cleanCity(pr.city || pr.county || "");
             const baseTitle = road ? (pNum ? road + " #" + pNum : road) : String(pr.name || "").trim();
             if (!baseTitle) return;
             const hit = buildHit(baseTitle, !pNum && road ? houseNum : "", col, cp, city, lat, lng, bias);
@@ -341,7 +383,7 @@
       }));
     }
 
-    const stTokens = normStr(streetBase).split(/\s+/).filter((t) => t.length >= 2 && ["calle", "avenida", "privada", "cerrada", "boulevard"].indexOf(t) === -1);
+    const stTokens = splitSpaces(normStr(streetBase)).filter((t) => t.length >= 2 && ["calle", "avenida", "privada", "cerrada", "boulevard"].indexOf(t) === -1);
     const colNorm = normStr(colonia);
 
     const scored = rawItems.map((it) => {
