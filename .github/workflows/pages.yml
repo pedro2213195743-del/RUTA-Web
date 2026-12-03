@@ -2,7 +2,7 @@ name: Deploy RUTA Web
 
 on:
   push:
-    branches: [main]
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
@@ -11,32 +11,76 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: "pages"
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Install Leaflet assets & assemble site folder
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          rm -rf site
+          mkdir -p site
+          cp index.html styles.css media.js sync.js admin.js views.js app.js site/
+          cp node_modules/leaflet/dist/leaflet.css site/leaflet.css
+          cp node_modules/leaflet/dist/leaflet.js site/leaflet.js
+          touch site/.nojekyll
+      - name: Build Android APK for direct web download
+        run: |
+          set -euo pipefail
+          node gen-android.mjs /tmp/ruta_apk site
+          KP="ruta_apk_v32_sign"
+          keytool -genkeypair -v \
+            -keystore /tmp/ruta-release.p12 \
+            -storetype PKCS12 \
+            -storepass "$KP" \
+            -keypass "$KP" \
+            -alias ruta_key \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=RUTA Movilidad, OU=Mobile, O=RUTA, L=Puebla, ST=Puebla, C=MX"
+          cd /tmp/ruta_apk
+          RUTA_KEYSTORE_FILE=/tmp/ruta-release.p12 \
+          RUTA_KEYSTORE_PASSWORD="$KP" \
+          RUTA_KEY_ALIAS=ruta_key \
+          RUTA_KEY_PASSWORD="$KP" \
+          gradle assembleRelease --no-daemon --stacktrace
+          APK_OUT=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_OUT" "$GITHUB_WORKSPACE/site/RUTA-Movilidad.apk"
+          ls -lh "$GITHUB_WORKSPACE/site/"
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Bundle Leaflet & WebApp
-        run: |
-          mkdir -p site
-          cp *.html *.css *.js site/
-          cp index.html site/404.html
-          touch site/.nojekyll
-          npm install --no-save --no-audit --no-fund leaflet@1.9.4
-          cp node_modules/leaflet/dist/leaflet.css site/leaflet.css
-          cp node_modules/leaflet/dist/leaflet.js site/leaflet.js
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
-      - id: deployment
+      - name: Deploy to GitHub Pages
+        id: deployment
         uses: actions/deploy-pages@v4
