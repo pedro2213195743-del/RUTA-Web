@@ -126,7 +126,7 @@
       (st.dest && st.quote
         ? '<div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:16px;padding:12px;display:grid;gap:10px;">' +
             '<div style="font-size:12px;color:#334155;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:6px 9px;font-weight:700;">🏁 Destino: <b id="destPreviewLbl">' + esc(shownDestLbl) + '</b></div>' +
-            '<div class="personBanner" style="padding:8px 10px;">' + M.avatarHtml(user.id, user.selfieUrl, user.selfieThumb, user.name, 44, true) + '<div style="flex:1;min-width:0;"><b style="font-size:13.5px;display:block;">Pasajero: ' + esc(user.name) + '</b><span style="font-size:11.5px;color:#64748b;">' + st.quote.km + ' km · ~' + st.quote.min + ' min · $15/km</span></div><strong style="font-size:19px;">$' + st.quote.mxn + ' MXN</strong></div>' +
+            '<div class="personBanner" style="padding:8px 10px;">' + M.avatarHtml(user.id, user.selfieUrl, user.selfieThumb, user.name, 44, true) + '<div style="flex:1;min-width:0;"><b style="font-size:13.5px;display:block;">Pasajero: ' + esc(user.name) + '</b><span style="font-size:11.5px;color:#64748b;">' + st.quote.km + ' km · ~' + st.quote.min + ' min · ' + esc(S.describeRutaTariff(st.quote.km)) + '</span></div><strong style="font-size:19px;">$' + st.quote.mxn + ' MXN</strong></div>' +
             '<button type="button" data-act="req-ride" class="btnPrimary">Solicitar taxi · $' + st.quote.mxn + ' MXN</button>' +
           '</div>'
         : '') +
