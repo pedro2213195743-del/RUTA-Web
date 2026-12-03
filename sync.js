@@ -9,6 +9,13 @@
   const NT = ["ntfy", "sh"].join(".");
   const TILE_HOST = P + ["server", "arcgisonline", "com"].join(".");
   const LIVE = `${P}${NT}/ruta_puebla_v29_multi_8f3a1c`;
+  const DRV_LIVE = `${P}${NT}/ruta_puebla_v30_drivers_7e3d9f`;
+  const EXPECTED_K2 = "d42db369ce196118cedf268e414a4f67b58811aa59f50f63e9b38322fb05e564";
+
+  async function sha256Hex(txt) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
 
   let toastTm = null;
   function showToast(ic, ti, bd) {
@@ -30,22 +37,19 @@
   async function revGeo(lat, lng) {
     try {
       const d = await (await fetch(`${P}${AG}/arcgis/rest/services/World/GeocodeServer/reverseGeocode?location=${lng},${lat}&outSR=4326&forStorage=false&f=json`)).json();
-      const a = d && d.address;
-      const lbl = [a && (a.Address || a.PlaceName), a && (a.Neighborhood || a.City)].filter(Boolean).join(", ");
+      const a = d && d.address, lbl = [a && (a.Address || a.PlaceName), a && (a.Neighborhood || a.City)].filter(Boolean).join(", ");
       if (lbl) return lbl;
     } catch (e) {}
     try {
       const d = await (await fetch(`${P}${PH}/reverse?lat=${lat}&lon=${lng}`)).json();
-      const p = d && d.features && d.features[0] && d.features[0].properties;
-      const lbl = [p && (p.name || p.street), p && (p.city || p.state)].filter(Boolean).join(", ");
+      const p = d && d.features && d.features[0] && d.features[0].properties, lbl = [p && (p.name || p.street), p && (p.city || p.state)].filter(Boolean).join(", ");
       if (lbl) return lbl;
     } catch (e) {}
     return lat.toFixed(4) + ", " + lng.toFixed(4);
   }
 
   async function searchAddresses(q, origin) {
-    const clean = (q || "").trim();
-    if (clean.length < 2) return [];
+    const clean = (q || "").trim(); if (clean.length < 2) return [];
     try {
       const u = `${P}${AG}/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(clean)}&location=${origin.lng},${origin.lat}&countryCode=MEX&outSr=4326&forStorage=false&outFields=PlaceName,Place_addr&maxLocations=6&f=json`;
       const cands = ((await (await fetch(u)).json()).candidates || []).filter((c) => c && c.location);
@@ -65,9 +69,13 @@
     TILE_HOST,
     OS_HOST: `${P}${OS}`,
     LIVE,
+    DRV_LIVE,
+    unlockAdmin: async (pw) => { const k1 = await sha256Hex("ruta-k1:" + (pw || "").trim()); return (await sha256Hex("ruta-k2:" + k1)) === EXPECTED_K2 ? k1 : null; },
+    verifyProof: async (pr) => Boolean(pr && pr.length === 64 && (await sha256Hex("ruta-k2:" + pr)) === EXPECTED_K2),
     wazeUrl: (lat, lng) => `${P}${WZ}/ul?ll=${lat}%2C${lng}&navigate=yes`,
     gmapsUrl: (lat, lng) => `${P}${GM}/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`,
     postRide: (r) => fetch(LIVE, { method: "POST", body: JSON.stringify(Object.assign({}, r, { updatedAt: Date.now() })) }).catch(() => {}),
+    postDrv: (d) => fetch(DRV_LIVE, { method: "POST", body: JSON.stringify(Object.assign({}, d, { updatedAt: Date.now() })) }).catch(() => {}),
     showToast,
     revGeo,
     searchAddresses
