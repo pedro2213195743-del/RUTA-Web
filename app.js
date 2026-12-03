@@ -22,7 +22,9 @@
     if (!u) return false;
     const d = M.loadLocalDocs(u.id), rg = st.drivers[u.id] || {};
     const okS = Boolean(d.selfie || u.selfieUrl || u.selfieThumb || rg.selfieUrl || rg.selfieThumb);
-    return u.role === "passenger" ? okS : okS && Boolean((d.idFront || u.idFrontUrl || rg.idFrontUrl) && (d.idBack || u.idBackUrl || rg.idBackUrl));
+    if (u.role === "passenger") return okS;
+    if ((rg.status || u.approvalStatus) === "approved") return okS;
+    return okS && Boolean((d.idFront || u.idFrontUrl || rg.idFrontUrl) && (d.idBack || u.idBackUrl || rg.idBackUrl));
   }
   function hydrateDraft(u) {
     if (!u) return;
@@ -30,7 +32,6 @@
     st.authTab = u.role; st.draftName = u.name || ""; st.draftPhone = u.phone || ""; st.draftVeh = u.vehicle || ""; st.draftPlt = u.plates || ""; st.authNav = u.navApp || "waze";
     st.draftSelfie = d.selfie || ""; st.draftFront = d.idFront || ""; st.draftBack = d.idBack || "";
   }
-  if (st.user && !hasValidDocs(st.user)) hydrateDraft(st.user);
 
   function showToast(ic, ti, bd) {
     document.getElementById("toastIc").textContent = ic; document.getElementById("toastTi").textContent = ti; document.getElementById("toastBd").textContent = bd;
@@ -38,6 +39,7 @@
     if (toastTm) clearTimeout(toastTm); toastTm = setTimeout(() => box.classList.add("hidden"), 4000);
     try { const C = window.AudioContext || window.webkitAudioContext; if (C) { const c = new C(), o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(659.25, c.currentTime); o.frequency.setValueAtTime(880, c.currentTime + 0.12); g.gain.setValueAtTime(0.08, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.35); o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.37); } } catch (e) {}
     try { if (navigator.vibrate) navigator.vibrate([140, 70, 160]); } catch (e) {}
+    try { if (window.RutaNative && window.RutaNative.notify) window.RutaNative.notify(ti, bd); } catch (e) {}
     try { if ("Notification" in window && Notification.permission === "granted") new Notification(ti, { body: bd }); } catch (e) {}
   }
   document.getElementById("toastCloseBtn").onclick = () => document.getElementById("toastBox").classList.add("hidden");
@@ -93,7 +95,9 @@
     document.getElementById("hdrName").textContent = st.adminProof ? "Administrador RUTA" : (st.user ? st.user.name : "RUTA Movilidad");
     document.getElementById("hdrSub").textContent = st.adminProof ? "Validación de Conductores e IDs" : (st.user ? (st.user.role === "driver" ? (isApprovedDrv() ? "Conductor Verificado · " + st.user.plates : "Conductor · Validación pendiente") : "Pasajero Verificado · " + st.user.phone) : "Pasajeros · Conductores · Admin");
     document.getElementById("switchUserBtn").className = (st.user || st.adminProof) ? "ghostBtn" : "ghostBtn hidden";
-    document.getElementById("switchUserBtn").textContent = st.adminProof ? "Salir de Admin" : "Cambiar cuenta";
+    document.getElementById("switchUserBtn").textContent = st.adminProof ? "Salir de Admin" : "Cambiar modo";
+    const apkBanner = document.getElementById("apkPromoBanner");
+    if (apkBanner) apkBanner.className = window.RutaNative ? "apkPromoBanner hidden" : "apkPromoBanner";
 
     const authEl = document.getElementById("authSection"), admEl = document.getElementById("adminSection"), pendEl = document.getElementById("pendingSection"), mainEl = document.getElementById("mainSection");
     [authEl, admEl, pendEl, mainEl].forEach((el) => el.classList.add("hidden"));
@@ -142,6 +146,29 @@
       const nextSt = a === "adm-app" ? "approved" : "rejected", upd = Object.assign({}, d, { status: nextSt, isResubmit: false, proof: st.adminProof, decidedAt: Date.now(), updatedAt: Date.now() });
       st.drivers[d.id] = upd; saveJson("ruta_v30_drv_registry", st.drivers); S.postDriverRecord(upd);
       showToast(nextSt === "approved" ? "✅" : "🚫", nextSt === "approved" ? "Conductor aprobado: " + d.name : "Conductor no autorizado: " + d.name, d.vehicle + " (" + d.plates + ")"); render();
+    }
+    else if (a === "enter-pas") {
+      const p = (st.savedUsers || []).find((u) => u.role === "passenger");
+      if (p) { st.user = p; st.editingDocs = false; saveJson("ruta_v29_active_user", p); render(); locateGps(); }
+    }
+    else if (a === "enter-drv") {
+      const raw = (st.savedUsers || []).find((u) => u.role === "driver");
+      if (raw) { const rg = st.drivers[raw.id] || {}; st.user = Object.assign({}, raw, { approvalStatus: rg.status || raw.approvalStatus || "pending", approvalProof: rg.proof || raw.approvalProof, decidedAt: rg.decidedAt || raw.decidedAt, selfieUrl: rg.selfieUrl || raw.selfieUrl, selfieThumb: rg.selfieThumb || raw.selfieThumb, idFrontUrl: rg.idFrontUrl || raw.idFrontUrl, idBackUrl: rg.idBackUrl || raw.idBackUrl }); st.editingDocs = false; saveJson("ruta_v29_active_user", st.user); render(); locateGps(); }
+    }
+    else if (a === "quick-selfie-pas" || a === "quick-selfie-drv") {
+      const role = a === "quick-selfie-pas" ? "passenger" : "driver";
+      const target = (st.savedUsers || []).find((u) => u.role === role);
+      if (target) M.openLiveCamera("selfie", "Selfie en vivo de verificación", async (img) => {
+        st.regBusy = true; render();
+        const thumb = await M.makeMicroThumb(img), sUrl = await M.uploadMedia(img, target.id + "_selfie");
+        const prev = M.loadLocalDocs(target.id);
+        M.saveLocalDocs(target.id, Object.assign({}, prev, { selfie: img, selfieUrl: sUrl, selfieThumb: thumb, uploadedAt: Date.now() }));
+        const rg = st.drivers[target.id] || {};
+        st.user = Object.assign({}, target, role === "driver" ? { approvalStatus: rg.status || target.approvalStatus || "pending", approvalProof: rg.proof || target.approvalProof, decidedAt: rg.decidedAt || target.decidedAt } : {}, { selfieUrl: sUrl, selfieThumb: thumb });
+        st.savedUsers = [st.user].concat(st.savedUsers.filter((x) => x.id !== st.user.id)).slice(0, 8);
+        st.regBusy = false; st.editingDocs = false;
+        saveJson("ruta_v29_users", st.savedUsers); saveJson("ruta_v29_active_user", st.user); render(); locateGps();
+      });
     }
     else if (a === "pick-user") {
       const u = st.savedUsers[Number(b.getAttribute("data-idx"))], rg = st.drivers[u.id];
@@ -268,6 +295,7 @@
     } catch (e) {}
   }
 
+  window.__onRutaNativeLocation = async (lat, lng) => { if (st.origin.label.indexOf("Detectando") === 0) { st.origin = { lat: lat, lng: lng, label: await S.revGeo(lat, lng) }; if (map) map.setView([lat, lng], 15); await updateRoute(); render(); } };
   window.addEventListener("load", () => {
     render(); locateGps();
     fetch(S.LIVE + "/json?poll=1&since=40m").then((r) => r.text()).then((t) => t.split(String.fromCharCode(10)).forEach((ln) => onRideLine(ln, false))).catch(() => {});
