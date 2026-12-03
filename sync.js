@@ -380,16 +380,37 @@
     return unique;
   }
 
+  function roundUpToTen(amount) {
+    if (!Number.isFinite(amount) || amount <= 0) return 50;
+    return Math.ceil(Math.round(amount * 100) / 1000) * 10;
+  }
+
+  function calcRutaFare(kmRaw) {
+    const km = Math.max(0.1, Number(Number(kmRaw).toFixed(1)));
+    if (km <= 2.0) return 50;
+    if (km <= 3.0) return 60;
+    if (km <= 4.0) return 70;
+    return roundUpToTen(Math.max(75, km * 15));
+  }
+
+  function describeRutaTariff(kmRaw) {
+    const km = Math.max(0.1, Number(Number(kmRaw).toFixed(1)));
+    if (km <= 2.0) return "Tarifa km 1–2";
+    if (km <= 3.0) return "Tarifa km 3";
+    if (km <= 4.0) return "Tarifa km 4";
+    return "$15/km · redondeo ↑";
+  }
+
   async function calcOsrm(a, b) {
     try {
       const rt = (await (await fetch(P + OS + "/route/v1/driving/" + a.lng + "," + a.lat + ";" + b.lng + "," + b.lat + "?overview=full&geometries=geojson")).json()).routes[0];
-      const km = rt.distance / 1000;
-      return { km: Number(km.toFixed(1)), min: Math.max(1, Math.round(rt.duration / 60)), mxn: Math.max(30, Math.round(km * 15)), pts: rt.geometry.coordinates.map((c) => [c[1], c[0]]) };
+      const km = Number((rt.distance / 1000).toFixed(1));
+      return { km: km, min: Math.max(1, Math.round(rt.duration / 60)), mxn: calcRutaFare(km), pts: rt.geometry.coordinates.map((c) => [c[1], c[0]]) };
     } catch (e) {
-      const km = distKm(a.lat, a.lng, b.lat, b.lng);
-      return { km: Number(km.toFixed(1)), min: Math.max(2, Math.round(km * 2.5)), mxn: Math.max(30, Math.round(km * 15)), pts: [[a.lat, a.lng], [b.lat, b.lng]] };
+      const km = Number(distKm(a.lat, a.lng, b.lat, b.lng).toFixed(1));
+      return { km: km, min: Math.max(2, Math.round(km * 2.5)), mxn: calcRutaFare(km), pts: [[a.lat, a.lng], [b.lat, b.lng]] };
     }
   }
 
-  window.RutaSync = { TILE_URL, LIVE, DRV_LIVE, unlockAdmin, verifyProof, postRide, postDriverRecord, wazeUrl, gmapsUrl, revGeo, searchAddresses, calcOsrm, formatColoniaLabel, attachNumRef, parseMexicanAddressInput };
+  window.RutaSync = { TILE_URL, LIVE, DRV_LIVE, unlockAdmin, verifyProof, postRide, postDriverRecord, wazeUrl, gmapsUrl, revGeo, searchAddresses, calcOsrm, formatColoniaLabel, attachNumRef, parseMexicanAddressInput, roundUpToTen, calcRutaFare, describeRutaTariff };
 })();
