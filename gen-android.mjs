@@ -43,8 +43,8 @@ android {
         applicationId = "mx.ruta.movilidad"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "32.0.0"
+        versionCode = 12
+        versionName = "33.0.0"
     }
     signingConfigs {
         if (ksFile.isNotBlank() && file(ksFile).exists()) {
