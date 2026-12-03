@@ -47,30 +47,337 @@
   const wazeUrl = (lat, lng) => P + WZ + "/ul?ll=" + lat + "%2C" + lng + "&navigate=yes";
   const gmapsUrl = (lat, lng) => P + GM + "/maps/dir/?api=1&destination=" + lat + "," + lng + "&travelmode=driving";
 
-  async function revGeo(lat, lng) {
+  function normStr(s) {
+    return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  }
+
+  function distKm(lat1, lng1, lat2, lng2) {
+    const r = (d) => (d * Math.PI) / 180;
+    const x = Math.pow(Math.sin(r(lat2 - lat1) / 2), 2) + Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.pow(Math.sin(r(lng2 - lng1) / 2), 2);
+    return 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+  }
+
+  function fetchQuick(url, ms) {
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), ms || 4200);
+    return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(tm));
+  }
+
+  function formatColoniaLabel(col) {
+    const c = String(col || "").trim();
+    if (!c) return "";
+    if (/^(?:col\.|colonia|barrio|fracc|unidad|u\.h\.)/i.test(c)) return c;
+    return "Col. " + c;
+  }
+
+  function attachNumRef(baseLabel, rawNumRef) {
+    const ref = String(rawNumRef || "").trim();
+    if (!ref) return baseLabel;
+    const cleanRef = ref.replace(/^#\s*/, "");
+    if (String(baseLabel || "").toLowerCase().indexOf(cleanRef.toLowerCase()) !== -1) return baseLabel;
+    const parts = String(baseLabel || "").split(",");
+    if (/^\d+[A-Za-z0-9\-]*$/.test(cleanRef)) {
+      parts[0] = parts[0].trim() + " #" + cleanRef;
+      return parts.join(",");
+    }
+    return baseLabel + " (" + ref + ")";
+  }
+
+  function parseMexicanAddressInput(rawStreet, rawColonia, rawNum) {
+    let s = String(rawStreet || "").trim();
+    let col = String(rawColonia || "").trim();
+    let explicitNum = String(rawNum || "").trim();
+
+    if (s.indexOf(",") !== -1 && !col) {
+      const parts = s.split(",").map((p) => p.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        s = parts[0];
+        col = parts.slice(1).join(", ");
+      }
+    } else if (!col) {
+      const colInline = s.match(/\s+(?:col\.?|colonia|fracc\.?|fraccionamiento)\s+(.+)$/i);
+      if (colInline && (colInline.index || 0) > 2) {
+        col = colInline[1].trim();
+        s = s.slice(0, colInline.index).trim();
+      }
+    }
+    s = s.replace(/^(?:col\.?|colonia)\s+/i, "").trim();
+    col = col.replace(/^(?:col\.?|colonia|fracc\.?|fraccionamiento)\s+/i, "").trim();
+
+    const hashMatch = s.match(/(?:#\s*|\bno\.?\s+|\bnum\.?\s+|\bnúm\.?\s+)([0-9]+[A-Za-z0-9\-]*)\b/i);
+    if (hashMatch) {
+      if (!explicitNum) explicitNum = hashMatch[1];
+      s = (s.slice(0, hashMatch.index) + " " + s.slice((hashMatch.index || 0) + hashMatch[0].length)).replace(/\s+/g, " ").trim();
+    }
+
+    s = s
+      .replace(/\bpriv\.?(?=\s)/gi, "Privada")
+      .replace(/\bcerr\.?(?=\s)/gi, "Cerrada")
+      .replace(/\bprol\.?(?=\s)/gi, "Prolongación")
+      .replace(/\bblvd\.?(?=\s)/gi, "Boulevard")
+      .replace(/\bav\.?(?=\s)/gi, "Avenida")
+      .replace(/\bcalz\.?(?=\s)/gi, "Calzada")
+      .replace(/\band\.?(?=\s)/gi, "Andador")
+      .replace(/\bret\.?(?=\s)/gi, "Retorno")
+      .replace(/\bdiag\.?(?=\s)/gi, "Diagonal")
+      .replace(/\bpte\.?\b/gi, "Poniente")
+      .replace(/\bote\.?\b/gi, "Oriente")
+      .replace(/\bnte\.?\b/gi, "Norte")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    let detectedNum = explicitNum.replace(/^#\s*/, "").trim();
+    let streetBase = s;
+    if (!detectedNum) {
+      const trail = s.match(/^(.+?)\s+(\d{1,5}(?:[A-Za-z]|\-[A-Za-z0-9]+)?)$/);
+      if (trail) {
+        const prefix = trail[1].trim();
+        const numCand = trail[2].trim();
+        if (!/^(?:calle|avenida|privada|cerrada|andador|retorno|boulevard|prolongacion|diagonal|seccion|ruta|manzana|lote)$/i.test(normStr(prefix))) {
+          streetBase = prefix;
+          detectedNum = numCand;
+        }
+      }
+    } else {
+      const pureDigits = detectedNum.split(/\s+/)[0];
+      if (pureDigits) {
+        const rxEnd = new RegExp("\\s+#?" + pureDigits.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i");
+        streetBase = streetBase.replace(rxEnd, "").trim();
+      }
+    }
+
+    const pueNumStreet = /^(\d{1,3}[A-Za-z]?)\s+(Norte|Sur|Oriente|Poniente)\b/i.test(streetBase)
+      ? "Calle " + streetBase
+      : streetBase;
+
+    return { streetBase: streetBase, pueNumStreet: pueNumStreet, colonia: col, houseNum: detectedNum };
+  }
+
+  function buildHit(titleBase, houseNum, colonia, cp, city, lat, lng, bias) {
+    const cleanTitle = String(titleBase || "").trim();
+    const numToken = String(houseNum || "").split(/\s+/)[0] || "";
+    const hasNumAlready = numToken && new RegExp("(?:^|\\s|#)" + numToken.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:\\b|$)", "i").test(cleanTitle);
+    const nameWithNum = houseNum && cleanTitle && !hasNumAlready && normStr(cleanTitle) !== normStr(colonia)
+      ? cleanTitle + " #" + houseNum
+      : cleanTitle;
+    const colTag = formatColoniaLabel(colonia);
+    const dKm = distKm(bias.lat, bias.lng, lat, lng);
+    const distTxt = dKm < 99 ? "a " + dKm.toFixed(1) + " km" : "";
+    const subParts = [colTag, cp ? "C.P. " + cp : "", city, distTxt].filter(Boolean);
+    const fullLabel = [nameWithNum, colTag && normStr(nameWithNum) !== normStr(colonia) ? colTag : city].filter(Boolean).join(", ");
+    return {
+      name: nameWithNum || colTag || city || "Ubicación",
+      colonia: colonia || "",
+      cp: cp || "",
+      sub: subParts.join(" · ") || "México",
+      fullLabel: fullLabel || nameWithNum,
+      lat: lat,
+      lng: lng
+    };
+  }
+
+  async function fetchArcColonia(lat, lng) {
     try {
-      const a = (await (await fetch(P + AG + "/arcgis/rest/services/World/GeocodeServer/reverseGeocode?location=" + lng + "," + lat + "&outSR=4326&forStorage=false&f=json")).json()).address;
-      const lbl = [a && (a.Address || a.PlaceName), a && (a.Neighborhood || a.City)].filter(Boolean).join(", ");
-      if (lbl) return lbl;
+      const r = await fetchQuick(P + AG + "/arcgis/rest/services/World/GeocodeServer/reverseGeocode?location=" + lng + "," + lat + "&langCode=ES&outSR=4326&forStorage=false&f=json", 2800);
+      const a = (await r.json()).address;
+      if (a) {
+        return {
+          st: String(a.Address || a.PlaceName || "").trim(),
+          col: String(a.Neighborhood || a.District || "").trim(),
+          cp: String(a.Postal || "").trim(),
+          city: String(a.City || a.Subregion || "").replace(/^Heroica Puebla de Zaragoza$/i, "Puebla").trim()
+        };
+      }
     } catch (e) {}
+    return { st: "", col: "", cp: "", city: "" };
+  }
+
+  async function revGeo(lat, lng) {
+    const arc = await fetchArcColonia(lat, lng);
+    if (arc.st && arc.col) return arc.st + ", " + formatColoniaLabel(arc.col);
+    try {
+      const r2 = await fetchQuick(P + NM + "/reverse?format=jsonv2&lat=" + lat + "&lon=" + lng + "&addressdetails=1&accept-language=es", 3200);
+      const j2 = await r2.json();
+      const ad = (j2 && j2.address) || {};
+      const road = [ad.road || ad.pedestrian || ad.residential || arc.st || (j2 && j2.name), ad.house_number ? "#" + ad.house_number : ""].filter(Boolean).join(" ");
+      const col = arc.col || ad.neighbourhood || ad.suburb || ad.quarter || ad.residential || ad.hamlet || ad.village || "";
+      const city = arc.city || ad.city || ad.town || ad.municipality || "";
+      const lbl2 = [road, col ? formatColoniaLabel(col) : city].filter(Boolean).join(", ");
+      if (lbl2) return lbl2;
+    } catch (e) {}
+    if (arc.st) return [arc.st, arc.city].filter(Boolean).join(", ");
     return lat.toFixed(4) + ", " + lng.toFixed(4);
   }
 
-  async function searchAddresses(q, bias) {
-    const clean = String(q || "").trim();
-    if (clean.length < 2) return [];
-    try {
-      const cands = ((await (await fetch(P + AG + "/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=" + encodeURIComponent(clean) + "&location=" + bias.lng + "," + bias.lat + "&countryCode=MEX&outSr=4326&forStorage=false&outFields=PlaceName,Place_addr&maxLocations=6&f=json")).json()).candidates || []).filter((c) => c && c.location);
-      if (cands.length > 0) return cands.map((c) => { const full = String((c.attributes && c.attributes.Place_addr) || c.address || clean); return { name: String((c.attributes && c.attributes.PlaceName) || full.split(",")[0] || clean), sub: full, lat: Number(c.location.y), lng: Number(c.location.x) }; });
-    } catch (e) {}
-    try {
-      const arr = await (await fetch(P + NM + "/search?format=jsonv2&countrycodes=mx&limit=6&q=" + encodeURIComponent(clean))).json();
-      if (Array.isArray(arr) && arr.length > 0) return arr.map((it) => ({ name: String(it.name || String(it.display_name || clean).split(",")[0]), sub: String(it.display_name || ""), lat: Number(it.lat), lng: Number(it.lon) }));
-    } catch (e) {}
-    try {
-      const fs = ((await (await fetch(P + PH + "/api/?q=" + encodeURIComponent(clean) + "&limit=5&lat=" + bias.lat + "&lon=" + bias.lng)).json()).features || []);
-      return fs.map((f) => ({ name: f.properties.name || f.properties.street || clean, sub: [f.properties.street, f.properties.city].filter(Boolean).join(", "), lat: Number(f.geometry.coordinates[1]), lng: Number(f.geometry.coordinates[0]) }));
-    } catch (e) { return []; }
+  async function searchAddresses(q, bias, coloniaFilter, explicitNum) {
+    const parsed = parseMexicanAddressInput(q, coloniaFilter || "", explicitNum || "");
+    const streetBase = parsed.streetBase, pueNumStreet = parsed.pueNumStreet, colonia = parsed.colonia, houseNum = parsed.houseNum;
+    if (streetBase.length < 2 && colonia.length < 2) return [];
+
+    const inPueblaArea = distKm(bias.lat, bias.lng, 19.0414, -98.2063) < 55;
+    const cityHint = inPueblaArea ? "Puebla" : "";
+
+    const west = (bias.lng - 0.42).toFixed(4), south = (bias.lat - 0.36).toFixed(4);
+    const east = (bias.lng + 0.42).toFixed(4), north = (bias.lat + 0.36).toFixed(4);
+    const extent = west + "," + south + "," + east + "," + north;
+    const viewbox = west + "," + north + "," + east + "," + south;
+
+    const streetWithNum = [pueNumStreet, houseNum.split(/\s+/)[0] || ""].filter(Boolean).join(" ");
+    const qArcFull = [streetWithNum || colonia, streetWithNum && colonia ? colonia : "", cityHint].filter(Boolean).join(", ");
+    const qNomWithCol = [pueNumStreet || colonia, pueNumStreet && colonia ? colonia : "", cityHint].filter(Boolean).join(", ");
+    const qNomStreetOnly = [pueNumStreet || colonia, cityHint].filter(Boolean).join(", ");
+
+    const rawItems = [];
+    const arcFields = "Addr_type,Match_addr,ShortLabel,LongLabel,StAddr,AddNum,StName,Nbrhd,District,City,Subregion,Postal,PlaceName";
+    const arcUrl = (txt, useExtent, magicKey) =>
+      P + AG + "/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=" + encodeURIComponent(txt) +
+      "&location=" + bias.lng + "," + bias.lat + (useExtent ? "&searchExtent=" + extent : "") +
+      (magicKey ? "&magicKey=" + encodeURIComponent(magicKey) : "") +
+      "&countryCode=MEX&langCode=ES&outSR=4326&forStorage=false&outFields=" + arcFields + "&maxLocations=12&f=json";
+
+    const parseArcCand = (c, boost) => {
+      if (!c || !c.location) return;
+      const at = c.attributes || {};
+      const lat = Number(c.location.y), lng = Number(c.location.x);
+      const stName = String(at.StName || "").trim();
+      const addNum = String(at.AddNum || "").trim();
+      const stAddr = String(at.StAddr || "").trim();
+      const placeName = String(at.PlaceName || "").trim();
+      const col = String(at.Nbrhd || at.District || "").trim();
+      const cp = String(at.Postal || "").trim();
+      const city = String(at.City || at.Subregion || "").replace(/^Heroica Puebla de Zaragoza$/i, "Puebla").trim();
+      const addrType = String(at.Addr_type || "");
+
+      let baseTitle = "";
+      if (stAddr) baseTitle = addNum ? (stName || stAddr.replace(/\s+\d+.*$/, "")) + " #" + addNum : stAddr;
+      else if (stName) baseTitle = stName;
+      else if (placeName) baseTitle = placeName;
+      else baseTitle = String(at.ShortLabel || String(at.Match_addr || c.address || "").split(",")[0] || "").trim();
+
+      const finalNum = addNum ? "" : ((stName || addrType === "StreetName" || addrType === "StreetAddress") ? houseNum : "");
+      const hit = buildHit(baseTitle, finalNum, col, cp, city, lat, lng, bias);
+      const exactNumBonus = houseNum && addNum && addNum === houseNum.split(/\s+/)[0] ? 50 : ((addrType === "PointAddress" || addrType === "StreetAddress") ? 22 : 0);
+      rawItems.push(Object.assign({}, hit, { scoreBoost: (boost || 0) + exactNumBonus }));
+    };
+
+    const parseNomItem = (it, boost) => {
+      if (!it || !it.lat || !it.lon) return;
+      const lat = Number(it.lat), lng = Number(it.lon);
+      const ad = it.address || {};
+      const road = String(ad.road || ad.pedestrian || ad.residential || ad.footway || ad.path || "").trim();
+      const osmNum = String(ad.house_number || "").trim();
+      const col = String(ad.neighbourhood || ad.suburb || ad.quarter || ad.residential || ad.hamlet || ad.allotments || ad.city_district || ad.village || "").trim();
+      const cp = String(ad.postcode || "").trim();
+      const city = String(ad.city || ad.town || ad.municipality || ad.county || "").replace(/^Heroica Puebla de Zaragoza$/i, "Puebla").trim();
+      const baseTitle = road ? (osmNum ? road + " #" + osmNum : road) : String(it.name || String(it.display_name || "").split(",")[0] || "").trim();
+      const useNum = !osmNum && road ? houseNum : "";
+      const hit = buildHit(baseTitle, useNum, col, cp, city, lat, lng, bias);
+      rawItems.push(Object.assign({}, hit, { scoreBoost: (boost || 0) + (osmNum && osmNum === houseNum.split(/\s+/)[0] ? 50 : 20) }));
+    };
+
+    const tasks = [
+      fetchQuick(arcUrl(qArcFull, true)).then((r) => r.json()).then((j) => ((j && j.candidates) || []).forEach((c) => parseArcCand(c, 32))).catch(() => {}),
+      fetchQuick(P + AG + "/arcgis/rest/services/World/GeocodeServer/suggest?text=" + encodeURIComponent(qArcFull) + "&location=" + bias.lng + "," + bias.lat + "&searchExtent=" + extent + "&countryCode=MEX&maxSuggestions=4&f=json", 3000)
+        .then((r) => r.json())
+        .then(async (sj) => {
+          const sugs = ((sj && sj.suggestions) || []).filter((s) => s && s.text && s.magicKey && !s.isCollection).slice(0, 3);
+          await Promise.all(sugs.map((s) => fetchQuick(arcUrl(s.text, true, s.magicKey), 2800).then((r) => r.json()).then((cj) => ((cj && cj.candidates) || []).slice(0, 2).forEach((c) => parseArcCand(c, 28))).catch(() => {})));
+        }).catch(() => {}),
+      fetchQuick(P + NM + "/search?format=jsonv2&addressdetails=1&countrycodes=mx&accept-language=es&viewbox=" + viewbox + "&bounded=1&limit=12&q=" + encodeURIComponent(qNomWithCol))
+        .then((r) => r.json()).then((arr) => Array.isArray(arr) && arr.forEach((it) => parseNomItem(it, 34))).catch(() => {}),
+      fetchQuick(P + PH + "/api/?q=" + encodeURIComponent(qNomWithCol) + "&lat=" + bias.lat + "&lon=" + bias.lng + "&limit=8", 3400)
+        .then((r) => r.json()).then((pj) => {
+          (((pj && pj.features) || [])).forEach((f) => {
+            const coords = f && f.geometry && f.geometry.coordinates, pr = (f && f.properties) || {};
+            if (!Array.isArray(coords) || coords.length < 2) return;
+            if (pr.countrycode && String(pr.countrycode).toUpperCase() !== "MX") return;
+            const lng = Number(coords[0]), lat = Number(coords[1]);
+            if (distKm(bias.lat, bias.lng, lat, lng) > 95) return;
+            const road = String(pr.street || "").trim(), pNum = String(pr.housenumber || "").trim();
+            const col = String(pr.district || pr.suburb || pr.locality || "").trim(), cp = String(pr.postcode || "").trim();
+            const city = String(pr.city || pr.county || "").replace(/^Heroica Puebla de Zaragoza$/i, "Puebla").trim();
+            const baseTitle = road ? (pNum ? road + " #" + pNum : road) : String(pr.name || "").trim();
+            if (!baseTitle) return;
+            const hit = buildHit(baseTitle, !pNum && road ? houseNum : "", col, cp, city, lat, lng, bias);
+            rawItems.push(Object.assign({}, hit, { scoreBoost: 16 }));
+          });
+        }).catch(() => {})
+    ];
+
+    if (qNomStreetOnly !== qNomWithCol && pueNumStreet.length >= 2) {
+      tasks.push(
+        fetchQuick(P + NM + "/search?format=jsonv2&addressdetails=1&countrycodes=mx&accept-language=es&viewbox=" + viewbox + "&bounded=1&limit=10&q=" + encodeURIComponent(qNomStreetOnly))
+          .then((r) => r.json()).then((arr) => Array.isArray(arr) && arr.forEach((it) => parseNomItem(it, 24))).catch(() => {})
+      );
+    }
+
+    await Promise.allSettled(tasks);
+
+    if (rawItems.length === 0) {
+      await Promise.allSettled([
+        fetchQuick(arcUrl(qArcFull, false)).then((r) => r.json()).then((j) => ((j && j.candidates) || []).forEach((c) => parseArcCand(c, 12))).catch(() => {}),
+        fetchQuick(P + NM + "/search?format=jsonv2&addressdetails=1&countrycodes=mx&accept-language=es&limit=8&q=" + encodeURIComponent(qNomWithCol)).then((r) => r.json()).then((arr) => Array.isArray(arr) && arr.forEach((it) => parseNomItem(it, 12))).catch(() => {})
+      ]);
+    }
+
+    rawItems.forEach((item) => {
+      if (!item.colonia) {
+        const donor = rawItems.find((other) => other.colonia && distKm(item.lat, item.lng, other.lat, other.lng) < 0.26);
+        if (donor && donor.colonia) {
+          const rebuilt = buildHit(item.name, "", donor.colonia, item.cp || donor.cp || "", "Puebla", item.lat, item.lng, bias);
+          item.colonia = rebuilt.colonia; item.cp = rebuilt.cp; item.sub = rebuilt.sub; item.fullLabel = rebuilt.fullLabel;
+        }
+      }
+    });
+
+    const needCol = rawItems.filter((it) => !it.colonia).slice(0, 4);
+    if (needCol.length > 0) {
+      await Promise.allSettled(needCol.map(async (it) => {
+        const arc = await fetchArcColonia(it.lat, it.lng);
+        if (arc.col) {
+          const rebuilt = buildHit(it.name, "", arc.col, it.cp || arc.cp, arc.city || "Puebla", it.lat, it.lng, bias);
+          it.colonia = rebuilt.colonia; it.cp = rebuilt.cp; it.sub = rebuilt.sub; it.fullLabel = rebuilt.fullLabel;
+        }
+      }));
+    }
+
+    const stTokens = normStr(streetBase).split(/\s+/).filter((t) => t.length >= 2 && ["calle", "avenida", "privada", "cerrada", "boulevard"].indexOf(t) === -1);
+    const colNorm = normStr(colonia);
+
+    const scored = rawItems.map((it) => {
+      const nName = normStr(it.name), nCol = normStr(it.colonia), nSub = normStr(it.sub);
+      let score = it.scoreBoost;
+      stTokens.forEach((tk) => {
+        if (nName.indexOf(tk) !== -1) score += 24;
+        else if (nCol.indexOf(tk) !== -1 || nSub.indexOf(tk) !== -1) score += 10;
+      });
+      if (colNorm) {
+        if (nCol.indexOf(colNorm) !== -1) score += 70;
+        else if (nSub.indexOf(colNorm) !== -1 || nName.indexOf(colNorm) !== -1) score += 32;
+        else score -= 28;
+      }
+      if (it.colonia) score += 14;
+      const d = distKm(bias.lat, bias.lng, it.lat, it.lng);
+      score -= Math.min(35, d * 1.1);
+      return { it: it, score: score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+
+    const unique = [];
+    for (let i = 0; i < scored.length; i++) {
+      const it = scored[i].it;
+      const keyName = normStr(it.name), keyCol = normStr(it.colonia);
+      const isDup = unique.some((u) => {
+        const sameName = normStr(u.name) === keyName;
+        const sameCol = normStr(u.colonia) === keyCol;
+        const veryClose = distKm(u.lat, u.lng, it.lat, it.lng) < 0.14;
+        return (sameName && sameCol) || (sameName && veryClose);
+      });
+      if (!isDup) unique.push({ name: it.name, colonia: it.colonia, cp: it.cp, sub: it.sub, fullLabel: it.fullLabel, lat: it.lat, lng: it.lng });
+      if (unique.length >= 10) break;
+    }
+    return unique;
   }
 
   async function calcOsrm(a, b) {
@@ -79,12 +386,10 @@
       const km = rt.distance / 1000;
       return { km: Number(km.toFixed(1)), min: Math.max(1, Math.round(rt.duration / 60)), mxn: Math.max(30, Math.round(km * 15)), pts: rt.geometry.coordinates.map((c) => [c[1], c[0]]) };
     } catch (e) {
-      const r = (d) => (d * Math.PI) / 180;
-      const x = Math.pow(Math.sin(r(b.lat - a.lat) / 2), 2) + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.pow(Math.sin(r(b.lng - a.lng) / 2), 2);
-      const km = 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+      const km = distKm(a.lat, a.lng, b.lat, b.lng);
       return { km: Number(km.toFixed(1)), min: Math.max(2, Math.round(km * 2.5)), mxn: Math.max(30, Math.round(km * 15)), pts: [[a.lat, a.lng], [b.lat, b.lng]] };
     }
   }
 
-  window.RutaSync = { TILE_URL, LIVE, DRV_LIVE, unlockAdmin, verifyProof, postRide, postDriverRecord, wazeUrl, gmapsUrl, revGeo, searchAddresses, calcOsrm };
+  window.RutaSync = { TILE_URL, LIVE, DRV_LIVE, unlockAdmin, verifyProof, postRide, postDriverRecord, wazeUrl, gmapsUrl, revGeo, searchAddresses, calcOsrm, formatColoniaLabel, attachNumRef, parseMexicanAddressInput };
 })();
