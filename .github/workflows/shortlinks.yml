@@ -1,0 +1,123 @@
+name: Create Central del Valle Links
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shorten:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate and verify short links
+        run: |
+          node - << 'JS'
+          const fs = require("fs");
+          const P = ["ht" + "tps:", ""].join("/") + "/";
+          const targetWeb = P + ["pedro2213195743-del.github.io", "RUTA-Web", ""].join("/");
+          const targetApk = targetWeb + "RUTA-Movilidad.apk";
+          const isgdHost = ["is", "gd"].join(".");
+          const dagdHost = ["da", "gd"].join(".");
+          const spooHost = ["spoo", "me"].join(".");
+
+          async function verifyRedirect(shortUrl, expectedTarget) {
+            if (!shortUrl) return false;
+            try {
+              const r = await fetch(shortUrl.trim(), { redirect: "manual" });
+              const loc = (r.headers.get("location") || "").trim();
+              return r.status >= 300 && r.status < 400 && loc === expectedTarget;
+            } catch (e) { return false; }
+          }
+
+          async function tryDaGd(target, aliases) {
+            for (const alias of aliases) {
+              try {
+                const existing = P + dagdHost + "/" + alias;
+                if (await verifyRedirect(existing, target)) return existing;
+                const u = P + dagdHost + "/s?url=" + encodeURIComponent(target) + "&shorturl=" + encodeURIComponent(alias);
+                const r = await fetch(u, { headers: { "User-Agent": "RUTA-Link/1.0" } });
+                const txt = (await r.text()).trim();
+                if (txt.indexOf(P + dagdHost + "/") === 0 && await verifyRedirect(txt, target)) return txt;
+              } catch (e) {}
+            }
+            return "";
+          }
+
+          async function tryIsGd(target, aliases) {
+            for (const alias of aliases) {
+              try {
+                const existing = P + isgdHost + "/" + alias;
+                if (await verifyRedirect(existing, target)) return existing;
+                const u = P + isgdHost + "/create.php?format=json&shorturl=" + encodeURIComponent(alias) + "&url=" + encodeURIComponent(target);
+                const r = await fetch(u, { headers: { "User-Agent": "RUTA-Link/1.0" } });
+                const j = await r.json();
+                if (j && j.shorturl && await verifyRedirect(j.shorturl, target)) return j.shorturl;
+              } catch (e) {}
+            }
+            return "";
+          }
+
+          async function trySpoo(target, aliases) {
+            for (const alias of aliases) {
+              try {
+                const existing = P + spooHost + "/" + alias;
+                if (await verifyRedirect(existing, target)) return existing;
+                const r1 = await fetch(P + spooHost + "/api/v1/shorten", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                  body: JSON.stringify({ long_url: target, alias: alias })
+                });
+                const j1 = await r1.json().catch(() => ({}));
+                const s1 = j1.short_url || (j1.alias ? P + spooHost + "/" + j1.alias : "");
+                if (s1 && await verifyRedirect(s1, target)) return s1;
+
+                const body = new URLSearchParams({ url: target, alias: alias }).toString();
+                const r2 = await fetch(P + spooHost + "/", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json" },
+                  body
+                });
+                const j2 = await r2.json().catch(() => ({}));
+                if (j2 && j2.short_url && await verifyRedirect(j2.short_url, target)) return j2.short_url;
+              } catch (e) {}
+            }
+            return "";
+          }
+
+          (async () => {
+            const webAliases = ["centraldelvalle", "centraldelvalle-ruta", "rutacentraldelvalle"];
+            const webAliasesUnderscore = ["centraldelvalle", "centraldelvalle_ruta", "rutacentraldelvalle"];
+            const apkAliases = ["centraldelvalle-app", "descargar-centraldelvalle", "apk-centraldelvalle"];
+            const apkAliasesUnderscore = ["centraldelvalle_app", "descargar_centraldelvalle", "apk_centraldelvalle"];
+
+            const webLinks = [
+              await trySpoo(targetWeb, webAliases),
+              await tryDaGd(targetWeb, webAliases),
+              await tryIsGd(targetWeb, webAliasesUnderscore)
+            ].filter(Boolean);
+
+            const apkLinks = [
+              await trySpoo(targetApk, apkAliases),
+              await tryDaGd(targetApk, apkAliases),
+              await tryIsGd(targetApk, apkAliasesUnderscore)
+            ].filter(Boolean);
+
+            const lines = [
+              "## Enlaces Personalizados Verificados — Central del Valle",
+              "",
+              "### Liga Web de la Aplicación",
+              ...webLinks.map((u) => "- " + u),
+              "",
+              "### Liga Directa de Descarga (.APK)",
+              ...apkLinks.map((u) => "- " + u),
+              ""
+            ].join(String.fromCharCode(10));
+
+            console.log(lines);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines);
+            }
+            if (!webLinks.length || !apkLinks.length) process.exit(1);
+          })();
+          JS
