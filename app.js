@@ -209,7 +209,7 @@
     else if (a === "adm-toggle-add") { st.showAddDrv = !st.showAddDrv; render(); }
     else if (a === "adm-docs") { const id = b.getAttribute("data-id"); st.expandedDrvId = st.expandedDrvId === id ? null : id; render(); }
     else if (a === "adm-create" && st.adminProof) {
-      const nm = (document.getElementById("adName").value || "").trim(), ph = (document.getElementById("adPhone").value || "").replace(/\D/g, "").slice(-10), vh = (document.getElementById("adVeh").value || "").trim(), pl = (document.getElementById("adPlt").value || "").trim().toUpperCase();
+      const nm = (document.getElementById("adName").value || "").trim(), ph = (document.getElementById("adPhone").value || "").replace(/[^0-9]/g, "").slice(-10), vh = (document.getElementById("adVeh").value || "").trim(), pl = (document.getElementById("adPlt").value || "").trim().toUpperCase();
       if (nm.length < 2 || ph.length < 10 || !vh || !pl) return;
       const rec = { id: "drv_" + ph, name: nm, phone: ph, vehicle: vh, plates: pl, navApp: "waze", status: "approved", proof: st.adminProof, decidedAt: Date.now(), updatedAt: Date.now() };
       st.drivers[rec.id] = rec; saveJson("ruta_v30_drv_registry", st.drivers); S.postDriverRecord(rec); st.showAddDrv = false; showToast("✅", "Conductor pre-autorizado", nm + " (" + pl + ")"); render();
@@ -244,7 +244,7 @@
       });
     }
     else if (a === "reg-submit") {
-      const nm = st.draftName.trim(), ph = st.draftPhone.replace(/\D/g, "").slice(-10), vh = st.draftVeh.trim(), pl = st.draftPlt.trim().toUpperCase();
+      const nm = st.draftName.trim(), ph = st.draftPhone.replace(/[^0-9]/g, "").slice(-10), vh = st.draftVeh.trim(), pl = st.draftPlt.trim().toUpperCase();
       if (nm.length < 2 || ph.length < 10) { st.authErr = "Ingresa tu nombre completo y celular de 10 dígitos."; render(); return; }
       if (!st.draftSelfie) { st.authErr = "Es obligatorio tomarte una fotografía selfie en vivo (no galería)."; render(); return; }
       if (st.authTab === "driver" && (!vh || !pl || !st.draftFront || !st.draftBack)) { st.authErr = "Completa vehículo, placas e identificación oficial por ambos lados."; render(); return; }
@@ -402,8 +402,10 @@
   }
 
   window.__onRutaNativeLocation = async (lat, lng) => { if (st.origin.label.indexOf("Detectando") === 0) { st.origin = { lat: lat, lng: lng, label: await S.revGeo(lat, lng) }; if (map) map.setView([lat, lng], 15); await updateRoute(); render(); } };
+  try { render(); } catch (e) {}
+  window.addEventListener("DOMContentLoaded", () => { try { render(); } catch (e) {} });
   window.addEventListener("load", () => {
-    render(); locateGps();
+    try { render(); locateGps(); } catch (e) {}
     fetch(S.LIVE + "/json?poll=1&since=40m").then((r) => r.text()).then((t) => t.split(String.fromCharCode(10)).forEach((ln) => onRideLine(ln, false))).catch(() => {});
     fetch(S.DRV_LIVE + "/json?poll=1&since=all").then((r) => r.text()).then((t) => t.split(String.fromCharCode(10)).forEach((ln) => onDrvLine(ln, false))).catch(() => {});
     const esR = new EventSource(S.LIVE + "/sse"); esR.onmessage = (ev) => onRideLine(ev.data, true);
