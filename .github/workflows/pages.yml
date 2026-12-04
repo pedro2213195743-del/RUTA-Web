@@ -44,27 +44,43 @@ jobs:
           cp node_modules/leaflet/dist/leaflet.css site/leaflet.css
           cp node_modules/leaflet/dist/leaflet.js site/leaflet.js
           touch site/.nojekyll
+      - name: Verify JS syntax and full DOM render in Web and APK modes
+        run: |
+          set -euo pipefail
+          for f in site/media.js site/sync.js site/admin.js site/views.js site/app.js gen-android.mjs; do
+            node --check "$f"
+          done
+          node - << 'JS'
+          const fs = require("fs"), vm = require("vm");
+          function check(nativeMode) {
+            const els = {};
+            const ids = ["zoomModal","zoomTitle","zoomImg","zoomCloseBtn","camModal","camTitle","camSub","camViewport","camVideo","camGuide","camErr","camCancelBtn","camSnapBtn","toastBox","toastIc","toastTi","toastBd","toastCloseBtn","hdrAvatarWrap","hdrName","hdrSub","switchUserBtn","apkPromoBanner","apkDownloadLink","authSection","adminSection","pendingSection","mainSection","mapCanvas","mapHint","gpsBtn","workPanel","hiddenIdInput"];
+            for (const id of ids) {
+              els[id] = { id, innerHTML: "", textContent: "", className: id === "apkPromoBanner" ? "apkBottomBar hidden" : "", value: "", classList: { add(c){ els[id].className = (els[id].className + " " + c).trim(); }, remove(c){ els[id].className = els[id].className.split(" ").filter((x)=>x!==c).join(" "); } } };
+            }
+            const sb = { console, setTimeout:()=>1, clearTimeout:()=>{}, setInterval:()=>1, clearInterval:()=>{}, TextEncoder, Uint8Array, Array, Object, Number, String, Boolean, Math, Date, JSON, Promise, RegExp, Error, AbortController, addEventListener:()=>{}, fetch:()=>Promise.resolve({json:()=>Promise.resolve({}),text:()=>Promise.resolve("")}), EventSource:function(){this.close=()=>{};}, localStorage:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}, sessionStorage:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}, navigator:{}, document:{activeElement:null,getElementById:(id)=>els[id]||null,addEventListener:()=>{}}, window:null };
+            sb.window = sb;
+            if (nativeMode) sb.RutaNative = { notify: () => true };
+            vm.createContext(sb);
+            for (const f of ["media.js","sync.js","admin.js","views.js","app.js"]) {
+              vm.runInContext(fs.readFileSync("site/" + f, "utf8"), sb, { filename: f });
+            }
+            if (!els.authSection.innerHTML.includes("Acceso RUTA")) throw new Error("Blank authSection");
+            if (nativeMode && !els.apkPromoBanner.className.includes("hidden")) throw new Error("APK banner visible");
+            if (!nativeMode && els.apkPromoBanner.className.includes("hidden")) throw new Error("Web banner hidden");
+          }
+          check(false);
+          check(true);
+          console.log("DOM RENDER CHECK PASSED FOR WEB AND APK");
+          JS
       - name: Build Android APK for direct web download
         run: |
           set -euo pipefail
           node gen-android.mjs /tmp/ruta_apk site
-          KP="ruta_apk_v32_sign"
-          keytool -genkeypair -v \
-            -keystore /tmp/ruta-release.p12 \
-            -storetype PKCS12 \
-            -storepass "$KP" \
-            -keypass "$KP" \
-            -alias ruta_key \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=RUTA Movilidad, OU=Mobile, O=RUTA, L=Puebla, ST=Puebla, C=MX"
+          KP="ruta_apk_v35_sign"
+          keytool -genkeypair -v -keystore /tmp/ruta-release.p12 -storetype PKCS12 -storepass "$KP" -keypass "$KP" -alias ruta_key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RUTA Movilidad, OU=Mobile, O=RUTA, L=Puebla, ST=Puebla, C=MX"
           cd /tmp/ruta_apk
-          RUTA_KEYSTORE_FILE=/tmp/ruta-release.p12 \
-          RUTA_KEYSTORE_PASSWORD="$KP" \
-          RUTA_KEY_ALIAS=ruta_key \
-          RUTA_KEY_PASSWORD="$KP" \
-          gradle assembleRelease --no-daemon --stacktrace
+          RUTA_KEYSTORE_FILE=/tmp/ruta-release.p12 RUTA_KEYSTORE_PASSWORD="$KP" RUTA_KEY_ALIAS=ruta_key RUTA_KEY_PASSWORD="$KP" gradle assembleRelease --no-daemon --stacktrace
           APK_OUT=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           cp "$APK_OUT" "$GITHUB_WORKSPACE/site/RUTA-Movilidad.apk"
           ls -lh "$GITHUB_WORKSPACE/site/"
