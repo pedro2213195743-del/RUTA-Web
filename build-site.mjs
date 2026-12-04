@@ -5,7 +5,17 @@ const read = (p) => fs.readFileSync(p, "utf8");
 const write = (p, s) => fs.writeFileSync(p, s, "utf8");
 const rep = (s, from, to) => s.split(from).join(to);
 
-let css = read("styles.css").trim() + NL + ".native-apk #apkPromoBanner { display: none !important; }" + NL;
+const BRAND_HTML = '<div class="brandLogo"><svg viewBox="10 18 88 84" width="42" height="42" style="display:block;" aria-hidden="true"><rect x="14" y="24" width="80" height="72" rx="20" fill="#0F172A" /><path fill="#10B981" d="M28,66 L36,44 C37.2,40.4 40.6,38 44.4,38 L63.6,38 C67.4,38 70.8,40.4 72,44 L80,66 L80,78 C80,80.2 78.2,82 76,82 L71,82 C68.8,82 67,80.2 67,78 L67,73 L41,73 L41,78 C41,80.2 39.2,82 37,82 L32,82 C29.8,82 28,80.2 28,78 Z" /><circle cx="40" cy="57" r="4.2" fill="#0F172A" /><circle cx="68" cy="57" r="4.2" fill="#0F172A" /></svg></div>';
+
+const extraCss = [
+  ".native-apk #apkPromoBanner { display: none !important; }",
+  ".brandLogo { width: 42px; height: 42px; border-radius: 12px; background: #0f172a; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16); }",
+  ".topBar.guestMode .brandRow { width: 100%; }",
+  ".topBar.guestMode .userMeta { flex: 1; text-align: center; padding-right: 42px; }",
+  ".topBar.guestMode .userName { font-size: 16.5px; font-weight: 900; letter-spacing: -0.01em; }"
+].join(NL);
+
+let css = read("styles.css").trim() + NL + extraCss + NL;
 
 let media = read("media.js");
 media = rep(
@@ -38,6 +48,26 @@ app = rep(
   `savedUsers: loadJson("ruta_v29_users", []), user: loadJson("ruta_v29_active_user", null), drivers: loadJson("ruta_v30_drv_registry", {}),`,
   `savedUsers: (Array.isArray(loadJson("ruta_v29_users", [])) ? loadJson("ruta_v29_users", []).filter((u) => u && typeof u === "object" && u.id && u.role) : []), user: ((loadJson("ruta_v29_active_user", null) && typeof loadJson("ruta_v29_active_user", null) === "object" && loadJson("ruta_v29_active_user", null).id) ? loadJson("ruta_v29_active_user", null) : null), drivers: ((loadJson("ruta_v30_drv_registry", {}) && typeof loadJson("ruta_v30_drv_registry", {}) === "object" && !Array.isArray(loadJson("ruta_v30_drv_registry", {}))) ? loadJson("ruta_v30_drv_registry", {}) : {}),`
 );
+app = rep(
+  app,
+  `'<div class="brandLogo">R</div>'`,
+  "'" + BRAND_HTML + "'"
+);
+app = rep(
+  app,
+  `: "Pasajeros · Conductores · Admin");`,
+  `: "");`
+);
+app = rep(
+  app,
+  `document.getElementById("switchUserBtn").className = (st.user || st.adminProof) ? "ghostBtn" : "ghostBtn hidden";`,
+  `const isLogged = Boolean(st.user || st.adminProof);
+    const topHdr = document.getElementById("topHeaderBar");
+    if (topHdr) topHdr.className = isLogged ? "topBar" : "topBar guestMode";
+    const subEl = document.getElementById("hdrSub");
+    if (subEl) subEl.className = isLogged ? "userSub" : "userSub hidden";
+    document.getElementById("switchUserBtn").className = isLogged ? "ghostBtn" : "ghostBtn hidden";`
+);
 app = rep(app, `function render() {`, `function renderCore() {`);
 app = rep(
   app,
@@ -45,7 +75,7 @@ app = rep(
   `function render() {
     try {
       renderCore();
-      if (document.body) document.body.setAttribute("data-ruta-ready", "v34.2.0");
+      if (document.body) document.body.setAttribute("data-ruta-ready", "v34.3.0");
     } catch (err) {
       if (document.body) document.body.setAttribute("data-ruta-err", String((err && err.stack) || err));
       try {
@@ -66,10 +96,11 @@ app = rep(
 );
 
 let genApk = rep(
-  rep(read("gen-android.mjs"), `versionCode = 14`, `versionCode = 15`),
+  rep(read("gen-android.mjs"), `versionCode = 14`, `versionCode = 16`),
   `versionName = "34.1.0"`,
-  `versionName = "34.2.0"`
+  `versionName = "34.3.0"`
 );
+genApk = rep(rep(genApk, `versionCode = 15`, `versionCode = 16`), `versionName = "34.2.0"`, `versionName = "34.3.0"`);
 write("gen-android-v36.mjs", genApk);
 
 const O = "<";
@@ -93,9 +124,9 @@ const combinedJs = [media.trim(), sync.trim(), admin.trim(), views.trim(), app.t
 const headInner = [
   voidTag("m" + "eta", `charset="UTF-8"`),
   voidTag("m" + "eta", `name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"`),
-  tag("title", "", "RUTA Movilidad · App y Plataforma en Vivo"),
+  tag("title", "", "RUTA Movilidad"),
   tag("sc" + "ript", "", `if (window.RutaNative) { document.documentElement.classList.add("native-apk"); }`),
-  voidTag("link", `rel="stylesheet" href="./leaflet.css?v=36"`),
+  voidTag("link", `rel="stylesheet" href="./leaflet.css?v=37"`),
   tag("style", "", css)
 ].join(NL);
 
@@ -126,12 +157,12 @@ const bodyHtml = `<body>
       <div class="toastText"><b id="toastTi">Aviso</b><span id="toastBd"></span></div>
       <button type="button" id="toastCloseBtn" class="toastClose">✕</button>
     </div>
-    <header class="topBar">
+    <header id="topHeaderBar" class="topBar guestMode">
       <div class="brandRow">
-        <div id="hdrAvatarWrap"><div class="brandLogo">R</div></div>
+        <div id="hdrAvatarWrap">${BRAND_HTML}</div>
         <div class="userMeta">
           <div id="hdrName" class="userName">RUTA Movilidad</div>
-          <div id="hdrSub" class="userSub">Pasajeros · Conductores · Admin</div>
+          <div id="hdrSub" class="userSub hidden"></div>
         </div>
       </div>
       <button type="button" id="switchUserBtn" class="ghostBtn hidden">Cambiar modo</button>
@@ -155,7 +186,7 @@ const bodyHtml = `<body>
     </div>
   </div>
   <input type="file" id="hiddenIdInput" accept="image/*" style="display:none;" />
-  ${tag("sc" + "ript", `src="./leaflet.js?v=36"`, "")}
+  ${tag("sc" + "ript", `src="./leaflet.js?v=37"`, "")}
   ${tag("sc" + "ript", "", combinedJs)}
 </body>`;
 
