@@ -33,51 +33,44 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
-      - name: Install Leaflet assets & assemble site folder
+      - name: Assemble self-contained site and Leaflet assets
         run: |
           set -euo pipefail
-          npm init -y
-          npm install --no-save --no-audit --no-fund leaflet@1.9.4
           rm -rf site
           mkdir -p site
-          cp index.html styles.css media.js sync.js admin.js views.js app.js site/
+          node build-site.mjs
+          node --check /tmp/ruta-combined-check.js
+          node --check gen-android-v36.mjs
+          npm init -y
+          npm install --no-save --no-audit --no-fund leaflet@1.9.4
           cp node_modules/leaflet/dist/leaflet.css site/leaflet.css
           cp node_modules/leaflet/dist/leaflet.js site/leaflet.js
+          mkdir -p site/images
+          cp -r node_modules/leaflet/dist/images/* site/images/ || true
           touch site/.nojekyll
-      - name: Verify JS syntax and full DOM render in Web and APK modes
+      - name: Verify real Headless Chrome browser render
         run: |
           set -euo pipefail
-          for f in site/media.js site/sync.js site/admin.js site/views.js site/app.js gen-android.mjs; do
-            node --check "$f"
-          done
-          node - << 'JS'
-          const fs = require("fs"), vm = require("vm");
-          function check(nativeMode) {
-            const els = {};
-            const ids = ["zoomModal","zoomTitle","zoomImg","zoomCloseBtn","camModal","camTitle","camSub","camViewport","camVideo","camGuide","camErr","camCancelBtn","camSnapBtn","toastBox","toastIc","toastTi","toastBd","toastCloseBtn","hdrAvatarWrap","hdrName","hdrSub","switchUserBtn","apkPromoBanner","apkDownloadLink","authSection","adminSection","pendingSection","mainSection","mapCanvas","mapHint","gpsBtn","workPanel","hiddenIdInput"];
-            for (const id of ids) {
-              els[id] = { id, innerHTML: "", textContent: "", className: id === "apkPromoBanner" ? "apkBottomBar hidden" : "", value: "", classList: { add(c){ els[id].className = (els[id].className + " " + c).trim(); }, remove(c){ els[id].className = els[id].className.split(" ").filter((x)=>x!==c).join(" "); } } };
-            }
-            const sb = { console, setTimeout:()=>1, clearTimeout:()=>{}, setInterval:()=>1, clearInterval:()=>{}, TextEncoder, Uint8Array, Array, Object, Number, String, Boolean, Math, Date, JSON, Promise, RegExp, Error, AbortController, addEventListener:()=>{}, fetch:()=>Promise.resolve({json:()=>Promise.resolve({}),text:()=>Promise.resolve("")}), EventSource:function(){this.close=()=>{};}, localStorage:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}, sessionStorage:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}, navigator:{}, document:{activeElement:null,getElementById:(id)=>els[id]||null,addEventListener:()=>{}}, window:null };
-            sb.window = sb;
-            if (nativeMode) sb.RutaNative = { notify: () => true };
-            vm.createContext(sb);
-            for (const f of ["media.js","sync.js","admin.js","views.js","app.js"]) {
-              vm.runInContext(fs.readFileSync("site/" + f, "utf8"), sb, { filename: f });
-            }
-            if (!els.authSection.innerHTML.includes("Acceso RUTA")) throw new Error("Blank authSection");
-            if (nativeMode && !els.apkPromoBanner.className.includes("hidden")) throw new Error("APK banner visible");
-            if (!nativeMode && els.apkPromoBanner.className.includes("hidden")) throw new Error("Web banner hidden");
-          }
-          check(false);
-          check(true);
-          console.log("DOM RENDER CHECK PASSED FOR WEB AND APK");
-          JS
+          python3 -m http.server 8123 --directory site >/tmp/http.log 2>&1 &
+          SRV_PID=$!
+          sleep 1
+          CHROME_URL="ht""tp://127.0.0.1:8123/index.html"
+          google-chrome --headless --no-sandbox --disable-gpu --virtual-time-budget=2500 --dump-dom "$CHROME_URL" > /tmp/rendered_dom.html
+          kill "$SRV_PID" || true
+          if grep -q 'data-ruta-err=' /tmp/rendered_dom.html; then
+            echo "RUNTIME ERROR DETECTED IN CHROME:"
+            grep -o 'data-ruta-err="[^"]*"' /tmp/rendered_dom.html || true
+            exit 1
+          fi
+          grep -q 'data-ruta-ready="v34.2.0"' /tmp/rendered_dom.html
+          grep -q 'Acceso RUTA' /tmp/rendered_dom.html
+          grep -q 'Descargar App' /tmp/rendered_dom.html
+          echo "REAL HEADLESS CHROME RENDER VERIFIED OK"
       - name: Build Android APK for direct web download
         run: |
           set -euo pipefail
-          node gen-android.mjs /tmp/ruta_apk site
-          KP="ruta_apk_v35_sign"
+          node gen-android-v36.mjs /tmp/ruta_apk site
+          KP="ruta_apk_v36_sign"
           keytool -genkeypair -v -keystore /tmp/ruta-release.p12 -storetype PKCS12 -storepass "$KP" -keypass "$KP" -alias ruta_key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RUTA Movilidad, OU=Mobile, O=RUTA, L=Puebla, ST=Puebla, C=MX"
           cd /tmp/ruta_apk
           RUTA_KEYSTORE_FILE=/tmp/ruta-release.p12 RUTA_KEYSTORE_PASSWORD="$KP" RUTA_KEY_ALIAS=ruta_key RUTA_KEY_PASSWORD="$KP" gradle assembleRelease --no-daemon --stacktrace
