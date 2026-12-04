@@ -59,7 +59,7 @@ jobs:
             grep -o 'data-ruta-err="[^"]*"' /tmp/rendered_dom.html || true
             exit 1
           fi
-          grep -q 'data-ruta-ready="v34.2.0"' /tmp/rendered_dom.html
+          grep -q 'data-ruta-ready="v34.3.0"' /tmp/rendered_dom.html
           grep -q 'Acceso RUTA' /tmp/rendered_dom.html
           grep -q 'Descargar App' /tmp/rendered_dom.html
           echo "REAL HEADLESS CHROME RENDER VERIFIED OK"
