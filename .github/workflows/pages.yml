@@ -45,7 +45,6 @@ jobs:
           cp node_modules/leaflet/dist/leaflet.js site/leaflet.js
           mkdir -p site/images
           cp -r node_modules/leaflet/dist/images/* site/images/ || true
-          touch site/.nojekyll
       - name: Verify real Headless Chrome browser render
         run: |
           set -euo pipefail
@@ -68,12 +67,11 @@ jobs:
         run: |
           set -euo pipefail
           node gen-android-v36.mjs /tmp/ruta_apk site
-          KP="ruta_apk_v36_sign"
-          keytool -genkeypair -v -keystore /tmp/ruta-release.p12 -storetype PKCS12 -storepass "$KP" -keypass "$KP" -alias ruta_key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RUTA Movilidad, OU=Mobile, O=RUTA, L=Puebla, ST=Puebla, C=MX"
           cd /tmp/ruta_apk
-          RUTA_KEYSTORE_FILE=/tmp/ruta-release.p12 RUTA_KEYSTORE_PASSWORD="$KP" RUTA_KEYSTORE_ALIAS=ruta_key RUTA_KEY_PASSWORD="$KP" gradle assembleRelease --no-daemon --stacktrace
+          gradle assembleRelease --no-daemon --stacktrace
           APK_OUT=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           cp "$APK_OUT" "$GITHUB_WORKSPACE/site/RUTA-Movilidad.apk"
+          touch "$GITHUB_WORKSPACE/site/.nojekyll"
           ls -lh "$GITHUB_WORKSPACE/site/"
       - name: Setup Pages
         uses: actions/configure-pages@v5
