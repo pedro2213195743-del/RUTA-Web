@@ -37,6 +37,7 @@ jobs:
           rm -rf site
           mkdir -p site
           node build-site.mjs
+          node patch-admin-12taps.mjs
           node --check /tmp/ruta-combined-check.js
           node --check gen-android-v36.mjs
           npm init -y
@@ -59,7 +60,7 @@ jobs:
             grep -o 'data-ruta-err="[^"]*"' /tmp/rendered_dom.html || true
             exit 1
           fi
-          grep -q 'data-ruta-ready="v35.0.0"' /tmp/rendered_dom.html
+          grep -q 'data-ruta-ready="v35.1.0"' /tmp/rendered_dom.html
           grep -q 'Acceso RUTA' /tmp/rendered_dom.html
           grep -q 'Descargar App' /tmp/rendered_dom.html
           echo "REAL HEADLESS CHROME RENDER VERIFIED OK"
